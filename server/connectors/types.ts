@@ -68,6 +68,7 @@ export interface PaginationOptions {
   allPages?: boolean;
   /** Abort timeout per HTTP request. */
   timeoutMs?: number;
+  maxRetries?: number;
 }
 
 export const DEFAULT_MAX_PAGES = 3;
@@ -96,13 +97,14 @@ export async function fetchOfficialPage(
   url: URL,
   timeoutMs: number,
   source: ConnectorSource,
+  maxRetries = 2,
 ): Promise<Response> {
-  for (let attempt = 0; attempt <= 2; attempt++) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
     let response: Response;
     try {
       response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: "application/json" } });
     } catch (cause) {
-      if (attempt < 2) {
+      if (attempt < maxRetries) {
         await wait(retryDelayMs(undefined, attempt));
         continue;
       }
@@ -112,7 +114,7 @@ export async function fetchOfficialPage(
     }
 
     const transient = response.status === 429 || response.status >= 500;
-    if (transient && attempt < 2) {
+    if (transient && attempt < maxRetries) {
       await wait(retryDelayMs(response, attempt));
       continue;
     }
@@ -127,10 +129,11 @@ export async function fetchOfficialJsonPage(
   timeoutMs: number,
   source: ConnectorSource,
   expectedArrayField: string,
+  maxRetries = 2,
 ): Promise<{ response: Response; body: Record<string, unknown> }> {
   const label = source === "pncp" ? "PNCP" : "Compras.gov.br";
-  for (let attempt = 0; attempt <= 2; attempt++) {
-    const response = await fetchOfficialPage(url, timeoutMs, source);
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const response = await fetchOfficialPage(url, timeoutMs, source, maxRetries);
     if (response.status === 204) return { response, body: {} };
     if (!response.ok) {
       throw new ConnectorError(`${label} returned HTTP ${response.status}`, "http", source, response.status);
@@ -140,12 +143,12 @@ export async function fetchOfficialJsonPage(
       const parsed = optionalObject(await response.json());
       if (parsed && Array.isArray(parsed[expectedArrayField])) return { response, body: parsed };
     } catch (cause) {
-      if (attempt >= 2) {
+      if (attempt >= maxRetries) {
         throw new ConnectorError(`${label} returned invalid JSON`, "invalid_response", source, response.status, { cause });
       }
     }
 
-    if (attempt < 2) {
+    if (attempt < maxRetries) {
       await wait(retryDelayMs(response, attempt));
       continue;
     }

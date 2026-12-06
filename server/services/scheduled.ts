@@ -7,6 +7,7 @@ import type { Request } from "express";
 import { auditLogs, connectors } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { syncConnector } from "./ingestion";
+import { collectScheduledPncp } from "./pncpScheduled";
 import { dispatchDeadlineNotifications } from "./deadlineNotifications";
 
 const COOKIE_NAME = "app_session_id";
@@ -100,60 +101,27 @@ async function syncScheduledSource(source: typeof connectors.$inferSelect) {
     const configuration = source.configuration && typeof source.configuration === "object"
       ? source.configuration
       : {};
-    const configuredPage = Number(configuration.nextPncpPage ?? 1);
-    const startPage = Number.isInteger(configuredPage) && configuredPage > 0 ? configuredPage : 1;
-    // The public PNCP API can expose thousands of open opportunities. Process a
-    // bounded window per 6-hour execution to stay below Vercel's 300s limit.
-    const result = await syncConnector("pncp", {
-      mode: "open",
-      startPage,
-      maxPages: 15,
-      pageSize: 50,
-    });
-    const totalPages = result.reportedTotalPages ?? result.lastPage;
-    const nextPncpPage = result.lastPage >= totalPages ? 1 : result.lastPage + 1;
+    const { open, publication, updatedConfiguration, successful } =
+      await collectScheduledPncp(configuration, syncConnector);
+    const errors = [open, publication].flatMap(value => value.status === "failed" ? [value.error] : []);
     await getDb().update(connectors).set({
-      configuration: { ...configuration, nextPncpPage },
+      configuration: updatedConfiguration,
+      ...(errors.length && successful.length ? {
+        status: "error",
+        lastError: `Coleta parcial do PNCP: ${errors.join("; ")}`.slice(0, 240),
+      } : {}),
       updatedAt: new Date(),
     }).where(eq(connectors.id, source.id));
-    // The open-proposals endpoint does not include every recently published notice:
-    // tenders with a future proposal opening date can be absent. Run an independent,
-    // resumable publication sweep so these notices are discovered automatically.
-    // A separate cursor prevents the publication sweep from affecting the open cursor.
-    const publicationModalities = [6, 8, 9, 4, 5, 7, 12, 13];
-    const publicationIndexRaw = Number(configuration.publicationModalityIndex ?? 0);
-    const publicationIndex = Number.isInteger(publicationIndexRaw) && publicationIndexRaw >= 0
-      ? publicationIndexRaw % publicationModalities.length : 0;
-    const publicationModality = publicationModalities[publicationIndex];
-    const publicationPageRaw = Number(configuration.nextPublicationPage ?? 1);
-    const publicationPage = Number.isInteger(publicationPageRaw) && publicationPageRaw > 0 ? publicationPageRaw : 1;
-    let publication: Record<string, unknown>;
-    try {
-      const sweep = await syncConnector("pncp", {
-        mode: "publication",
-        daysBack: 30,
-        modalityCodes: [publicationModality],
-        startPage: publicationPage,
-        maxPages: 8,
-        pageSize: 50,
-      });
-      const publicationTotal = sweep.reportedTotalPages ?? sweep.lastPage;
-      const completedModality = sweep.lastPage >= publicationTotal;
-      await getDb().update(connectors).set({
-        configuration: {
-          ...configuration, nextPncpPage,
-          nextPublicationPage: completedModality ? 1 : sweep.lastPage + 1,
-          publicationModalityIndex: completedModality ? (publicationIndex + 1) % publicationModalities.length : publicationIndex,
-        },
-        updatedAt: new Date(),
-      }).where(eq(connectors.id, source.id));
-      publication = { status: "completed", modality: publicationModality, ...sweep };
-    } catch (error) {
-      publication = { status: "failed", modality: publicationModality,
-        error: error instanceof Error ? error.message.slice(0, 240) : "Unknown error" };
-    }
-    return { ...result, pageWindow: { startPage, endPage: result.lastPage, totalPages, nextPncpPage }, publication };
-
+    const [primary] = successful;
+    if (!primary) throw new Error(`PNCP indisponível nas duas consultas: ${errors.join("; ")}`);
+    return {
+      ...primary,
+      fetched: successful.reduce((sum, run) => sum + run.fetched, 0),
+      inserted: successful.reduce((sum, run) => sum + run.inserted, 0),
+      updated: successful.reduce((sum, run) => sum + run.updated, 0),
+      durationMs: successful.reduce((sum, run) => sum + run.durationMs, 0),
+      open, publication, partial: errors.length > 0,
+    };
   }
   return syncConnector("compras.gov.br", {
     daysBack: 7,
@@ -189,12 +157,13 @@ export async function handleScheduledSync(req: Request) {
     for (const source of enabledSources.filter(item => item.enabled)) {
       try {
         const result = await syncScheduledSource(source);
-        runs.push({ source: source.code, status: "completed", ...result });
+        const partial = "partial" in result && result.partial;
+        runs.push({ source: source.code, status: partial ? "partial" : "completed", ...result });
         await getDb().insert(auditLogs).values({
-          action: "source.schedule.completed",
+          action: partial ? "source.schedule.partial" : "source.schedule.completed",
           entityType: "connector",
           entityId: source.code,
-          details: { status: "synchronized", runId: result.runId, fetched: result.fetched, inserted: result.inserted, updated: result.updated, durationMs: result.durationMs, scheduler: "supabase_cron" },
+          details: { status: partial ? "partial" : "synchronized", runId: result.runId, fetched: result.fetched, inserted: result.inserted, updated: result.updated, durationMs: result.durationMs, scheduler: "supabase_cron" },
         });
       } catch (error) {
         const message = error instanceof Error ? error.message.slice(0, 240) : "Unknown error";

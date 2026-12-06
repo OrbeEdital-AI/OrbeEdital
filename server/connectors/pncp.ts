@@ -94,6 +94,7 @@ async function fetchPages(
     : boundedInteger(options.maxPages, DEFAULT_MAX_PAGES, 1, MAX_PAGE_LIMIT, "maxPages", SOURCE);
   const pageSize = boundedInteger(options.pageSize, 10, 10, 50, "tamanhoPagina", SOURCE);
   const timeoutMs = boundedInteger(options.timeoutMs, DEFAULT_TIMEOUT_MS, 1, 120_000, "timeoutMs", SOURCE);
+  const maxRetries = boundedInteger(options.maxRetries, 2, 0, 2, "maxRetries", SOURCE);
   const pages: ConnectorPage<ProcurementRecord>[] = [];
 
   for (let index = 0; index < maxPages; index++) {
@@ -103,7 +104,7 @@ async function fetchPages(
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
 
-    const { response, body } = await fetchOfficialJsonPage(url, timeoutMs, SOURCE, "data");
+    const { response, body } = await fetchOfficialJsonPage(url, timeoutMs, SOURCE, "data", maxRetries);
     const data = optionalArray(body.data);
     const totalPages = optionalNumber(body.totalPaginas);
     pages.push({
