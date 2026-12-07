@@ -566,7 +566,7 @@ export const appRouter = router({
             nextRunAt: connectors.nextRunAt, importedCount: connectors.importedCount,
             errorCount: connectors.errorCount, averageDurationMs: connectors.averageDurationMs,
             lastError: connectors.lastError,
-            configuration: sql<{ scheduledTaskUid: string | null }>`jsonb_build_object('scheduledTaskUid', case when nullif(${connectors.configuration}->>'scheduledTaskUid', '') is not null then 'configured' else null end)`,
+            configuration: sql<{ scheduledTaskUid: string | null; pncpScheduledHealth?: unknown }>`jsonb_build_object('scheduledTaskUid', case when nullif(${connectors.configuration}->>'scheduledTaskUid', '') is not null then 'configured' else null end, 'pncpScheduledHealth', case when ${connectors.code} = 'pncp' then ${connectors.configuration}->'pncpScheduledHealth' else null end)`,
           }).from(connectors).orderBy(connectors.name),
           db.select({ run: {
             id: syncRuns.id, status: syncRuns.status, startedAt: syncRuns.startedAt,
@@ -579,7 +579,7 @@ export const appRouter = router({
             details: auditLogs.details,
             createdAt: auditLogs.createdAt,
           }).from(auditLogs)
-            .where(inArray(auditLogs.action, ["source.schedule.completed", "source.schedule.failed"]))
+            .where(inArray(auditLogs.action, ["source.schedule.completed", "source.schedule.partial", "source.schedule.failed"]))
             .orderBy(desc(auditLogs.createdAt))
             .limit(50),
         ]);

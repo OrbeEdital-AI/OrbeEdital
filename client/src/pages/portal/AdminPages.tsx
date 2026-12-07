@@ -3,7 +3,7 @@ import { Link } from "wouter";
 import { CircleAlert, ExternalLink, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { date, money, Loading, ErrorState, NoPermission, AdminStatusBadge, EmptyState, AdminPagination } from "./common";
+import { date, dateTime, money, Loading, ErrorState, NoPermission, AdminStatusBadge, EmptyState, AdminPagination } from "./common";
 export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
   const query = trpc.admin.sources.list.useQuery(undefined, {
     enabled: isAdmin,
@@ -175,7 +175,7 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
                   <ExternalLink size={12} />
                 </a>
                 <p className="mt-2 text-xs text-slate-500">
-                  Última sincronização: {date(source.lastRunAt)} · Próxima estimada:{" "}
+                  Última tentativa: {date(source.lastRunAt)} · Próxima estimada:{" "}
                   {source.configuration?.scheduledTaskUid
                     ? date(source.nextRunAt)
                     : "não agendada"}{" "}
@@ -185,8 +185,15 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
                 </p>
                 {(() => {
                   const callback = query.data?.scheduleEvents.find(event => event.entityId === source.code);
-                  const status = callback?.action === "source.schedule.completed" ? "sincronização concluída" : callback ? "falha na sincronização" : "nenhum callback registrado pelo aplicativo";
+                  const status = callback?.action === "source.schedule.completed" ? "sincronização concluída" : callback?.action === "source.schedule.partial" ? "sincronização parcial" : callback ? "falha na sincronização" : "nenhum callback registrado pelo aplicativo";
                   return <p className="mt-1 text-xs text-slate-600">Último callback externo confirmado: {callback ? date(callback.createdAt) + " · " + status : status}</p>;
+                })()}
+                {source.code === "pncp" && (() => {
+                  const health = source.configuration?.pncpScheduledHealth as Record<string, { at?: string; fetched?: number; status?: string }> | undefined;
+                  if (!health) return null;
+                  return <div className="mt-2 space-y-1 text-xs text-slate-600">{([
+                    ["publication", "Publicações"], ["urgent", "Propostas abertas · prazo próximo"], ["coverage", "Propostas abertas · cobertura"],
+                  ] as const).map(([key, label]) => <p key={key}>{label}: {health[key]?.status === "failed" ? "último lote falhou" : health[key]?.status === "completed" ? (health[key]?.fetched === 0 ? "último lote sem resultados" : "último lote concluído") : "sem execução registrada"} · Último lote bem-sucedido: {dateTime(health[key]?.at)}</p>)}</div>;
                 })()}
               </div>
               <div className="flex flex-wrap items-center gap-2">

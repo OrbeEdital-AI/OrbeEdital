@@ -101,9 +101,9 @@ async function syncScheduledSource(source: typeof connectors.$inferSelect) {
     const configuration = source.configuration && typeof source.configuration === "object"
       ? source.configuration
       : {};
-    const { open, publication, updatedConfiguration, successful } =
+    const { open, openBatches, publication, updatedConfiguration, successful } =
       await collectScheduledPncp(configuration, syncConnector);
-    const errors = [open, publication].flatMap(value => value.status === "failed" ? [value.error] : []);
+    const errors = [...openBatches, publication].flatMap(value => value.status === "failed" ? [value.error] : []);
     await getDb().update(connectors).set({
       configuration: updatedConfiguration,
       ...(errors.length && successful.length ? {
@@ -120,7 +120,7 @@ async function syncScheduledSource(source: typeof connectors.$inferSelect) {
       inserted: successful.reduce((sum, run) => sum + run.inserted, 0),
       updated: successful.reduce((sum, run) => sum + run.updated, 0),
       durationMs: successful.reduce((sum, run) => sum + run.durationMs, 0),
-      open, publication, partial: errors.length > 0,
+      open, openBatches, publication, partial: errors.length > 0,
     };
   }
   return syncConnector("compras.gov.br", {
@@ -163,7 +163,7 @@ export async function handleScheduledSync(req: Request) {
           action: partial ? "source.schedule.partial" : "source.schedule.completed",
           entityType: "connector",
           entityId: source.code,
-          details: { status: partial ? "partial" : "synchronized", runId: result.runId, fetched: result.fetched, inserted: result.inserted, updated: result.updated, durationMs: result.durationMs, scheduler: "supabase_cron" },
+          details: { status: partial ? "partial" : "synchronized", runId: result.runId, fetched: result.fetched, inserted: result.inserted, updated: result.updated, durationMs: result.durationMs, scheduler: "supabase_cron", ...("openBatches" in result ? { openBatches: result.openBatches, publicationStatus: result.publication.status } : {}) },
         });
       } catch (error) {
         const message = error instanceof Error ? error.message.slice(0, 240) : "Unknown error";

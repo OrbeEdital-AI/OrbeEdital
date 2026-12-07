@@ -19,6 +19,9 @@ export type SyncInput = {
   maxRetries?: number;
   supplementalOpenProposals?: boolean;
   mode?: "publication" | "open";
+  openModalityCode?: number;
+  openDeadline?: string; // yyyyMMdd, scheduled PNCP window
+  openLane?: "urgent" | "coverage";
   cnpj?: string;
   publicationFrom?: string; // yyyyMMdd, targeted PNCP recovery
   publicationTo?: string; // yyyyMMdd
@@ -176,7 +179,8 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
   const modalityCodes = mode === "open"
     ? []
     : [...new Set(input.modalityCodes?.length ? input.modalityCodes : [6])];
-  const queryModalities: Array<number | undefined> = mode === "open" ? [undefined] : modalityCodes;
+  const queryModalities: Array<number | undefined> = mode === "open" ? [input.openModalityCode] : modalityCodes;
+  const openDeadline = mode === "open" ? input.openDeadline ?? dateOnly(new Date(Date.now() + 90 * 86_400_000), true) : null;
   const pageSize = input.pageSize ?? 50;
   const now = new Date();
   const from = new Date(now.getTime() - daysBack * 24 * 60 * 60 * 1000);
@@ -215,7 +219,7 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
   }
   const runStartedAt = new Date();
   const queryConcurrency = sourceCode === "compras.gov.br" ? 3 : 1;
-  const runMetadata = { daysBack, modalityCodes, maxPages, allPages, pageSize, mode, queryConcurrency, effectiveStartPage, publicationFrom, publicationTo, cnpj: input.cnpj ?? null };
+  const runMetadata = { daysBack, modalityCodes, maxPages, allPages, pageSize, mode, queryConcurrency, effectiveStartPage, publicationFrom, publicationTo, cnpj: input.cnpj ?? null, ...(mode === "open" ? { openDeadline, openModalityCode: input.openModalityCode ?? null, openLane: input.openLane ?? null } : {}) };
   const [run] = await db.insert(syncRuns).values({ connectorId: source.id, status: "running", startedAt: runStartedAt, metadata: runMetadata }).returning();
   await db.update(connectors).set({ status: "running", lastRunAt: runStartedAt, updatedAt: new Date() }).where(eq(connectors.id, source.id));
 
@@ -236,7 +240,7 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
         try {
           const pages = sourceCode === "pncp"
             ? mode === "open"
-              ? await searchPncpOpen({ dataFinal: dateOnly(new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000), true), cnpj: input.cnpj, page: effectiveStartPage, maxPages, allPages, tamanhoPagina: pageSize, timeoutMs: input.timeoutMs, maxRetries: input.maxRetries })
+              ? await searchPncpOpen({ dataFinal: openDeadline!, codigoModalidadeContratacao: modalityCode, cnpj: input.cnpj, page: effectiveStartPage, maxPages, allPages, tamanhoPagina: pageSize, timeoutMs: input.timeoutMs, maxRetries: input.maxRetries })
               : await searchPncp({ dataInicial: publicationFrom, dataFinal: publicationTo, codigoModalidadeContratacao: modalityCode!, cnpj: input.cnpj, page: effectiveStartPage, maxPages, allPages, tamanhoPagina: pageSize, timeoutMs: input.timeoutMs, maxRetries: input.maxRetries })
             : await searchCompras({ dataPublicacaoPncpInicial: dateOnly(from, false), dataPublicacaoPncpFinal: dateOnly(now, false), codigoModalidade: modalityCode!, page: 1, maxPages, allPages, tamanhoPagina: pageSize });
           return { modalityCode, pages, error: null as unknown };
