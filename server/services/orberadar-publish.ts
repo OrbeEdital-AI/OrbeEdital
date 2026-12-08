@@ -5,7 +5,7 @@ import type { RadarNotice } from "../connectors/orberadar-notice";
 import { searchPncpOpen } from "../connectors/pncp";
 import { normalizeProcurementStatus } from "../connectors/presentation";
 import type { ProcurementRecord } from "../connectors/types";
-import { getDb, getPool } from "../db";
+import { getDb } from "../db";
 import { normalizeRecord } from "./ingestion";
 
 const canon = (v: unknown) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
@@ -123,16 +123,16 @@ let mtCities: Map<string,string>|undefined;
 async function resolveMtMunicipality(name:string,timeoutMs:number): Promise<{cnpj:string}|{uf:string;codigoMunicipioIbge:string}|undefined> {
   // Reuse verified municipal issuer CNPJs already seen in the existing catalog;
   // the live PNCP response still has to confirm every identifier independently.
-  const known=await getPool().query<{cnpj:string}>({
-    text:`select distinct agency_cnpj as cnpj from opportunities
-      where state='MT' and agency_cnpj ~ '^[0-9]{14}$'
-      and translate(lower(trim(municipality)), 'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc')=$1
-      and translate(lower(trim(agency_name)), 'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc') in ($2,$3)
-      limit 2`,
-    values:[name,"municipio de "+name,"prefeitura municipal de "+name],
-    query_timeout:timeoutMs,
+  const known=await getDb().transaction(async tx=>{
+    await tx.execute(sql`select set_config('statement_timeout', ${String(timeoutMs)}, true)`);
+    return tx.selectDistinct({cnpj:opportunities.agencyCnpj}).from(opportunities).where(and(
+      eq(opportunities.state,"MT"),sql`${opportunities.agencyCnpj} ~ '^[0-9]{14}$'`,
+      sql`translate(lower(trim(${opportunities.municipality})), 'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc')=${name}`,
+      sql`translate(lower(trim(${opportunities.agencyName})), 'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc')
+        in (${"municipio de "+name},${"prefeitura municipal de "+name})`,
+    )).limit(2);
   });
-  if (known.rows.length===1) return {cnpj:known.rows[0].cnpj};
+  if (known.length===1 && known[0].cnpj) return {cnpj:known[0].cnpj};
   if (!mtCities) {
     const response=await fetch("https://servicodados.ibge.gov.br/api/v1/localidades/estados/51/municipios",
       {signal:AbortSignal.timeout(timeoutMs),redirect:"error",headers:{Accept:"application/json"}});
