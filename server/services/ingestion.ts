@@ -19,6 +19,7 @@ export type SyncInput = {
   timeoutMs?: number;
   maxRetries?: number;
   retryFastNetwork?: boolean;
+  automatedPncpRetry?: boolean;
   scheduledPublicationWindow?: { from: string; to: string };
   supplementalOpenProposals?: boolean;
   mode?: "publication" | "open";
@@ -231,7 +232,7 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
   }
   const runStartedAt = new Date();
   const queryConcurrency = sourceCode === "compras.gov.br" ? 3 : 1;
-  const runMetadata = { daysBack, modalityCodes, maxPages, allPages, pageSize, mode, queryConcurrency, effectiveStartPage, publicationFrom, publicationTo, cnpj: input.cnpj ?? null, ...(mode === "open" ? { openDeadline, openModalityCode: input.openModalityCode ?? null, openLane: input.openLane ?? null } : {}) };
+  const runMetadata = { ...(input.automatedPncpRetry ? { automatedPncpRetry: true } : {}), daysBack, modalityCodes, maxPages, allPages, pageSize, mode, queryConcurrency, effectiveStartPage, publicationFrom, publicationTo, cnpj: input.cnpj ?? null, ...(mode === "open" ? { openDeadline, openModalityCode: input.openModalityCode ?? null, openLane: input.openLane ?? null } : {}) };
   const [run] = await db.insert(syncRuns).values({ connectorId: source.id, status: "running", startedAt: runStartedAt, metadata: runMetadata }).returning();
   await db.update(connectors).set({ status: "running", lastRunAt: runStartedAt, updatedAt: new Date() }).where(eq(connectors.id, source.id));
 

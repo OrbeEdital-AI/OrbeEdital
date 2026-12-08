@@ -8,7 +8,8 @@ import type { Request } from "express";
 import { auditLogs, connectors } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { syncConnector } from "./ingestion";
-import { collectScheduledPncp } from "./pncpScheduled";
+import { buildPncpRetryPlan, collectScheduledPncp, type PncpRetryPlan } from "./pncpScheduled";
+import { authenticatedPncpRetry, executePncpRetry, queuePncpRetry } from "./pncpRetryDispatch";
 import { refreshTrackedPncp } from "./trackedPncp";
 import { dispatchDeadlineNotifications } from "./deadlineNotifications";
 
@@ -98,13 +99,13 @@ async function resolveScheduledTask(req: Request): Promise<string> {
   return identity.taskUid;
 }
 
-async function syncScheduledSource(source: typeof connectors.$inferSelect) {
+async function syncScheduledSource(source: typeof connectors.$inferSelect, collectRetry?: (plan: PncpRetryPlan) => void) {
   if (source.code === "pncp") {
     const configuration = source.configuration && typeof source.configuration === "object"
       ? source.configuration
       : {};
-    const { open, openBatches, publication, updatedConfiguration, successful } =
-      await collectScheduledPncp(configuration, syncConnector);
+    const round = await collectScheduledPncp(configuration, syncConnector);
+    const { open, openBatches, publication, updatedConfiguration, successful } = round;
     const errors = [...openBatches, publication].flatMap(value => value.status === "failed" ? [value.error] : []);
     await getDb().update(connectors).set({
       configuration: updatedConfiguration,
@@ -114,8 +115,9 @@ async function syncScheduledSource(source: typeof connectors.$inferSelect) {
       } : {}),
       updatedAt: new Date(),
     }).where(eq(connectors.id, source.id));
+    collectRetry?.(buildPncpRetryPlan(round));
     const [primary] = successful;
-    if (!primary) throw new Error(`PNCP indisponível nas duas consultas: ${errors.join("; ")}`);
+    if (!primary) throw new Error(`PNCP indisponível nos três lotes: ${errors.join("; ")}`);
     return {
       ...primary,
       fetched: successful.reduce((sum, run) => sum + run.fetched, 0),
@@ -134,6 +136,11 @@ async function syncScheduledSource(source: typeof connectors.$inferSelect) {
 }
 
 export async function handleScheduledSync(req: Request) {
+  if (req.query?.task === "pncp-retry") {
+    const token = authenticatedPncpRetry(req);
+    if (!token) throw new ScheduledAuthError("Retry callback rejected.");
+    return executePncpRetry(token);
+  }
   const taskUid = await resolveScheduledTask(req);
   if (taskUid === "supabase-cron:all-sources" && req.query?.task === "items") {
     const [result, tracked] = await Promise.all([
@@ -154,13 +161,14 @@ export async function handleScheduledSync(req: Request) {
   if (taskUid === "supabase-cron:all-sources") {
     const runs: Array<Record<string, unknown>> = [];
     const mainStarted = performance.now();
+    const pncpRetries: PncpRetryPlan[] = [];
     if (process.env.ORBERADAR_AMM_MG_DISCOVERY === "true") {
       try { runs.push({ source: "amm-mg", ...await runRadarAutomatic("amm-mg") }); }
       catch (error) { runs.push({ source: "amm-mg", status: "failed", error: error instanceof Error ? error.message.slice(0, 180) : "Unknown error" }); }
     }
     for (const source of enabledSources.filter(item => item.enabled)) {
       try {
-        const result = await syncScheduledSource(source);
+        const result = await syncScheduledSource(source, plan => pncpRetries.push(plan));
         const partial = "partial" in result && result.partial;
         runs.push({ source: source.code, status: partial ? "partial" : "completed", ...result });
         await getDb().insert(auditLogs).values({
@@ -200,6 +208,12 @@ export async function handleScheduledSync(req: Request) {
     const notificationSummary = await dispatchDeadlineNotifications().catch(() => ({
       scannedEvents: 0, createdReminders: 0, createdSummaries: 0, failed: true,
     }));
+    const retryPlan = pncpRetries[0];
+    if (retryPlan?.batches.length) {
+      await queuePncpRetry(retryPlan).catch(async () => {
+        await getDb().insert(auditLogs).values({ action: "source.schedule.pncp.retry_enqueue_failed", entityType: "connector", entityId: "pncp" }).catch(() => undefined);
+      });
+    }
     return { status: "synchronized" as const, scheduler: "supabase_cron", runs, notifications: notificationSummary };
   }
   const matched = enabledSources.find(source => {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { collectScheduledPncp } from "./pncpScheduled";
+import { buildPncpRetryPlan, collectScheduledPncp, runPncpRetryPlan } from "./pncpScheduled";
 import type { syncConnector } from "./ingestion";
 
 const record = (lastPage: number, reportedTotalPages: number, fetched = 23) => ({
@@ -100,5 +100,46 @@ describe("scheduled PNCP transient recovery", () => {
       await collectScheduledPncp({pncpOpenBatches:{coverage:{retry:true}}},sync,now);
       expect(sync.mock.calls.at(-1)?.[1]).toMatchObject({timeoutMs:42_000});
     } finally { clock.mockRestore(); }
+  });
+});
+
+describe("independent PNCP fallback", () => {
+  it("only retries transient failures; preserves the exact window and record offset", async () => {
+    const sync = vi.fn<typeof syncConnector>().mockResolvedValue(record(1, 1))
+      .mockRejectedValueOnce(new Error("network"))
+      .mockRejectedValueOnce(new Error("http_403"))
+      .mockRejectedValueOnce(new Error("timeout"));
+    const round = await collectScheduledPncp({pncpOpenBatches:{coverage:{retry:true,cursors:{8:{page:4,deadline:"20270307"}}}}},sync,now);
+    const plan = buildPncpRetryPlan(round);
+    expect(plan.batches.map(x => x.lane)).toEqual(["publication","coverage"]);
+    expect(plan.batches[0].options).toMatchObject({ scheduledPublicationWindow:{from:"20261205",to:"20261207"} });
+    expect(plan.batches[1].options).toMatchObject({startPage:7,pageSize:25,openDeadline:"20270307"});
+    sync.mockClear().mockResolvedValue(record(7,10));
+    const recovered = await runPncpRetryPlan(plan, round.updatedConfiguration, sync);
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(sync.mock.calls.every(([source,input]) => source === "pncp" && input?.automatedPncpRetry)).toBe(true);
+    expect(recovered.errors).toEqual({urgent:"http_403"});
+    expect(recovered.configuration).toMatchObject({
+      pncpPublicationRetry:null, publicationModalityIndex:1, pncpOpenBatches:{coverage:{cursors:{8:{page:8,pageSize:25}}}},
+    });
+  });
+
+  it("leaves the original continuation intact when the retry fails or lacks time", async () => {
+    const sync = vi.fn<typeof syncConnector>().mockRejectedValue(new Error("timeout"));
+    const round = await collectScheduledPncp({},sync,now);
+    const plan = buildPncpRetryPlan(round);
+    const budget = vi.fn().mockReturnValueOnce(100_000).mockReturnValueOnce(20_000);
+    sync.mockClear();
+    const result = await runPncpRetryPlan(plan, round.updatedConfiguration, sync, budget);
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(sync.mock.calls[0][1]?.openLane).toBe("urgent");
+    expect(result.errors).toEqual({urgent:"timeout",publication:"timeout",coverage:"timeout"});
+    expect(result.configuration).toEqual(round.updatedConfiguration);
+  });
+
+  it("does not schedule a recovery for a successful round, including empty results", async () => {
+    const sync = vi.fn<typeof syncConnector>().mockResolvedValue(record(1,0,0));
+    const round = await collectScheduledPncp({},sync,now);
+    expect(buildPncpRetryPlan(round)).toEqual({batches:[],errors:{}});
   });
 });

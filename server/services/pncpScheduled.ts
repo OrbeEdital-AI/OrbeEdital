@@ -1,4 +1,4 @@
-import type { syncConnector as syncConnectorType } from "./ingestion";
+import type { SyncInput, syncConnector as syncConnectorType } from "./ingestion";
 
 type Sync = typeof syncConnectorType;
 type SyncResult = Awaited<ReturnType<Sync>>;
@@ -120,4 +120,82 @@ export async function collectScheduledPncp(configuration: Record<string, unknown
   const successful = [urgent, coverage, publication].flatMap(value => value.status === "completed" ? [value.result] : []);
   return { open: urgent.status === "completed" ? urgent : coverage, openBatches,
     publication: { ...publication, modality: publicationModality, window, scheduledRetry: hasSavedWindow }, updatedConfiguration, successful };
+}
+
+type RetryLane = "urgent" | "publication" | "coverage";
+type RetryBatch = { lane: RetryLane; options: SyncInput; previousError: string };
+type ScheduledResult = Awaited<ReturnType<typeof collectScheduledPncp>>;
+
+export function buildPncpRetryPlan(round: ScheduledResult) {
+  const { publication, openBatches, updatedConfiguration } = round;
+  const isTransient = (error: string) => /\b(?:network|timeout|http_429|http_5\d{2})\b/i.test(error);
+  const batches: RetryBatch[] = [];
+  const errors: Partial<Record<RetryLane, string>> = {};
+  for (const lane of ["urgent", "publication", "coverage"] as const) {
+    const batch = lane === "publication" ? publication : openBatches.find(x => x.lane === lane)!;
+    if (batch.status !== "failed") continue;
+    errors[lane] = batch.error;
+    if (!isTransient(batch.error)) continue;
+    if (lane === "publication") {
+      batches.push({ lane, previousError: batch.error, options: {
+        mode: "publication", daysBack: 2, modalityCodes: [publication.modality],
+        startPage: 1, maxPages: 1, pageSize: 50, timeoutMs: 40_000, maxRetries: 0,
+        supplementalOpenProposals: false, scheduledPublicationWindow: publication.window,
+      } });
+    } else {
+      const cursor = updatedConfiguration.pncpOpenBatches[lane].cursors[batch.modality];
+      batches.push({ lane, previousError: batch.error, options: {
+        mode: "open", openLane: lane, openModalityCode: batch.modality, openDeadline: cursor.deadline,
+        startPage: cursor.page, pageSize: cursor.pageSize ?? 50, maxPages: 1,
+        timeoutMs: lane === "coverage" ? 43_000 : 40_000, maxRetries: 0,
+      } });
+    }
+  }
+  return { batches, errors };
+}
+
+export type PncpRetryPlan = ReturnType<typeof buildPncpRetryPlan>;
+
+export async function runPncpRetryPlan(plan: PncpRetryPlan, configuration: Record<string, unknown>, sync: Sync,
+  remainingMs = () => 150_000) {
+  const errors = { ...plan.errors };
+  const runs = [];
+  const next = structuredClone(configuration);
+  const nextHealth = object(next.pncpScheduledHealth);
+  for (const { lane, options } of plan.batches) {
+    if (remainingMs() < (options.timeoutMs ?? 40_000) + 8_000) break;
+    const run = await attempt(() => sync("pncp", { ...options, automatedPncpRetry: true }));
+    runs.push({ lane, ...run });
+    if (run.status === "failed") {
+      errors[lane] = run.error;
+      continue;
+    }
+    delete errors[lane];
+    nextHealth[lane] = health(run, nextHealth[lane], new Date().toISOString());
+    if (lane === "publication") {
+      if (options.modalityCodes?.[0] === object(next.pncpPublicationRetry).modality) {
+        next.publicationModalityIndex = (boundedIndex(next.publicationModalityIndex, modalities.length) + 1) % modalities.length;
+        next.pncpPublicationRetry = null;
+      }
+    } else {
+      const laneState = object(object(next.pncpOpenBatches)[lane]);
+      const cursors = object(laneState.cursors);
+      const code = options.openModalityCode!;
+      const current = object(cursors[code]);
+      if (current.page !== options.startPage || current.deadline !== options.openDeadline) continue;
+      if (run.result.reportedTotalPages !== null && options.startPage! < run.result.reportedTotalPages) {
+        cursors[code] = { ...current, page: options.startPage! + 1 };
+      } else {
+        delete cursors[code];
+      }
+      const order = openModalities[lane];
+      const index = boundedIndex(laneState.index, order.length);
+      if (laneState.retry === true && order[index] === code) {
+        laneState.index = (index + 1) % order.length;
+        laneState.retry = false;
+      }
+    }
+  }
+  next.pncpScheduledHealth = nextHealth;
+  return { errors, runs, configuration: next };
 }
