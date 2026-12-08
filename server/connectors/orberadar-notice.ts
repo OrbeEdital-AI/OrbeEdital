@@ -1,6 +1,6 @@
 import { findPublishedProposalDeadline } from "./orberadar-deadline";
 import type { RadarCandidate } from "./orberadar";
-export type RadarNotice = RadarCandidate & { object: string | null; modality: string | null; procurementNumber: string | null; processNumber: string | null; sessionEvidence: string | null; deadlineEvidence: string | null; publishedProposalDeadline?: string | null; pncpControl?: string | null; municipality?: string | null; sourceStatus?: string; documentUrl?: string | null; reviewReasons: string[] };
+export type RadarNotice = RadarCandidate & { object: string | null; modality: string | null; procurementNumber: string | null; processNumber: string | null; sessionEvidence: string | null; deadlineEvidence: string | null; publishedProposalDeadline?: string | null; pncpControl?: string | null; municipality?: string | null; sourceStatus?: string; sourceSessionAt?: string | null; documentUrl?: string | null; reviewReasons: string[] };
 export function parseRadarNotice(candidate: RadarCandidate, plainText: string): RadarNotice {
  const text = plainText.normalize("NFKC").replace(/\s+/g," ").trim();
  const field = (pattern: RegExp) => pattern.exec(text)?.[1]?.trim() || null;

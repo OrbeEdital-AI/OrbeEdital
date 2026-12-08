@@ -1,3 +1,4 @@
+import type { LicitaSystemSource } from "../../shared/radarSources";
 import { and, eq, or, sql } from "drizzle-orm";
 import { auditLogs, connectors, opportunities } from "../../drizzle/schema";
 import { isRadarChangeTitle } from "../connectors/orberadar-deadline";
@@ -15,7 +16,7 @@ const numberForYear = (value: unknown, year: number) => {
 };
 const calendar = (now: Date, days=0) => new Date(+now-10_800_000+days*86400000).toISOString().slice(0,10).replace(/-/g,"");
 
-function identity(r: ProcurementRecord) {
+export function radarPncpIdentity(r: ProcurementRecord) {
   const m = /^(\d{14})-1-(\d{6,12})\/(20\d{2})$/.exec(r.controlNumber ?? "");
   if (!m || m[1]!==r.organizationCnpj || Number(m[2]) < 1 ||
       Number(m[2])!==r.raw.sequencialCompra || Number(m[3])!==r.raw.anoCompra) return null;
@@ -31,7 +32,7 @@ export function publishablePncp(r: ProcurementRecord, now: Date) {
   const stateName=canon(r.raw.situacaoCompraNome);
   const active=["divulgada no pncp","recebendo propostas","recebimento de propostas","aberta para recebimento de propostas","aberta"];
   const id=r.raw.situacaoCompraId;
-  return identity(r) && r.title?.trim() && r.organizationName?.trim() && r.modalityCode &&
+  return radarPncpIdentity(r) && r.title?.trim() && r.organizationName?.trim() && r.modalityCode &&
     active.includes(stateName) && (id===undefined || id===1) &&
     ["published","receiving_proposals","open"].includes(status) &&
     opening && closing && +opening<=+now && +now<+closing ? {opening,closing} : null;
@@ -52,7 +53,7 @@ export function matchNotice(n: RadarNotice, results: readonly ProcurementRecord[
   const c=noticeCriteria(n,now);
   if (!c) return null;
   const matches=results.filter(r=>{
-    const i=identity(r);
+    const i=radarPncpIdentity(r);
     const unit=r.raw.unidadeOrgao as {ufSigla?:unknown;municipioNome?:unknown}|null;
     const window=publishablePncp(r,now);
     const issuer=canon(r.organizationName);
@@ -65,8 +66,8 @@ export function matchNotice(n: RadarNotice, results: readonly ProcurementRecord[
   return matches.length===1 ? matches[0] : null;
 }
 
-export async function publishRadarPncp(r: ProcurementRecord, context: {origin:"pncp"|"amm-mt"; url?:string; id?:string}) {
-  const i=identity(r), dates=publishablePncp(r,new Date());
+export async function publishRadarPncp(r: ProcurementRecord, context: {origin:"pncp"|"amm-mt"|LicitaSystemSource; url?:string; id?:string}) {
+  const i=radarPncpIdentity(r), dates=publishablePncp(r,new Date());
   if (!i || !dates) return {status:"unconfirmed" as const};
   const db=getDb();
   return db.transaction(async tx => {
@@ -89,7 +90,11 @@ export async function publishRadarPncp(r: ProcurementRecord, context: {origin:"p
     if (+dates.closing<=Date.now()) return {status:"unconfirmed" as const};
     const [created]=await tx.insert(opportunities).values({...next, rawData:{...next.rawData, radar:{...context,checkedAt:new Date().toISOString()}}})
       .onConflictDoNothing().returning({id:opportunities.id});
-    if (!created) return {status:"already_present" as const};
+    if (!created) {
+      const [winner]=await tx.select({id:opportunities.id}).from(opportunities)
+        .where(eq(opportunities.controlNumber,next.controlNumber)).limit(1);
+      return winner ? {status:"already_present" as const,opportunityId:winner.id} : {status:"unconfirmed" as const};
+    }
     await tx.insert(auditLogs).values({action:"orberadar.opportunity.published",entityType:"opportunity",entityId:created.id,
       details:{origin:context.origin,publicationId:context.id??null,controlNumber:next.controlNumber}});
     return {status:"published" as const, opportunityId:created.id};

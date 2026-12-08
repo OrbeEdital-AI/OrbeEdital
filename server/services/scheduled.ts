@@ -190,8 +190,8 @@ export async function handleScheduledSync(req: Request) {
           ? runRadarAutomatic("amm-mt",spareRadarMs).catch(()=>({status:"failed" as const}))
           : Promise.resolve({status:"deferred" as const, reason:"tempo reservado para as coletas principais"}))
         : Promise.resolve(null),
-      process.env.ORBERADAR_AUTOCOLLECT === "true" && spareRadarMs >= 16_000
-        ? runRadarLicitaSystem(6500).catch(()=>({status:"failed" as const}))
+      process.env.ORBERADAR_AUTOCOLLECT === "true" && spareRadarMs >= 18_000
+        ? runRadarLicitaSystem(Math.min(22_000,spareRadarMs-2200)).catch(()=>({status:"failed" as const}))
         : Promise.resolve(null),
     ]);
     if(licitaSystem) runs.push({source:"licitasystem",...licitaSystem});

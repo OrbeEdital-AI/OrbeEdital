@@ -80,6 +80,9 @@ export function classifyRadarRecord(payload:unknown, reviewStatus:string, now:Da
   }
   if(typeof p.title==="string" && isRadarChangeTitle(p.title)) return result("changed_notice","O diário publicou um ato de alteração. A situação de outro registro não é inferida por semelhança.");
   if(Array.isArray(p.matches) && p.matches.length) return result("possible_duplicate","Há correspondências possíveis no catálogo, sem fusão automática.");
+  const licitaCheck=rec(p.licitaValidation);
+  if(licitaCheck.status==="unavailable") return result("needs_evidence","A verificação no PNCP não foi concluída. O aviso não foi publicado.");
+  if(licitaCheck.status==="not_confirmed") return result("needs_evidence","Não houve confirmação inequívoca de proposta aberta no PNCP. O aviso não foi publicado.");
   if(!published) return result("needs_evidence","O aviso não traz um prazo de propostas inequívoco. A data da sessão não é usada como prazo.");
   if(Date.parse(published)<=+now) return result("expired_deadline","O prazo publicado no diário passou. Uma eventual prorrogação deve ser confirmada na origem.");
   return result("published_deadline","O diário informa este prazo. Isso, sozinho, não comprova que o certame esteja recebendo propostas.");

@@ -62,6 +62,7 @@ export function parseLicitaSystemPage(html:string, source:LicitaSystemSource, no
       title:`${modality || "Edital"} ${formatNumber(n)} · Processo ${formatNumber(p)}`,
       object:description.slice(0,1200), modality:modality||null, procurementNumber:formatNumber(n), processNumber:formatNumber(p),
       sessionEvidence:session ? session.split("-").reverse().join("/") + (/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time)?" às "+time.slice(0,5):"") : null,
+      sourceSessionAt:session && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time) ? session+"T"+time.slice(0,5)+":00-03:00" : null,
       deadlineEvidence:null,publishedProposalDeadline:null,pncpControl:null,sourceStatus:status.slice(0,50),
       documentUrl:documentUrl(r),reviewReasons:["Prazo de propostas não vem na listagem; consultar edital e fonte oficial."]});
   }

@@ -635,11 +635,11 @@ function RadarPilotPage() {
      <button type="button" className={updateButton} onClick={()=>licitaSystem.mutate()} disabled={licitaSystem.isPending}>
        {licitaSystem.isPending ? "Lendo catálogos…" : "Coletar LicitaSystem agora"}
      </button>
-     <p className="text-xs text-slate-600">Formoso, Cabeceira Grande e CONVALES: somente candidatos, sem envio a Oportunidades.</p>
+     <p className="text-xs text-slate-600">Formoso, Cabeceira Grande e CONVALES: publicação automática após confirmar prazo aberto no PNCP e ausência no catálogo.</p>
    </div>
    {licitaSystem.error && <p role="alert" className="mt-2 text-sm text-rose-800">{adminErrorMessage(licitaSystem.error)}</p>}
    {licitaSystem.data && <p role="status" className="mt-2 text-sm text-slate-700">
-     {licitaSystem.data.status==="collected" ? licitaSystem.data.runs.map(r=>`${sourceNames[r.source]}: ${r.count} candidato(s)${r.errors ? `, ${r.errors} alerta(s)` : ""}`).join(" · ")
+     {licitaSystem.data.status==="collected" ? licitaSystem.data.runs.map(r=>`${sourceNames[r.source]}: ${r.count} candidato(s), ${r.published} publicado(s)${r.errors ? `, ${r.errors} alerta(s)` : ""}`).join(" · ")
        : licitaSystem.data.status==="busy" ? "Já existe uma coleta em andamento." : "Uma coleta foi registrada há pouco; resultados atualizados."}
    </p>}
    <p className="mt-4 text-xs text-slate-600">SECC Sergipe e TCE-PE nesta aba são diagnósticos, não fontes da fila. Horários no fuso de Brasília.</p>
