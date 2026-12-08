@@ -4,6 +4,8 @@ import { CircleAlert, ExternalLink, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { date, dateTime, money, Loading, ErrorState, NoPermission, AdminStatusBadge, EmptyState, AdminPagination } from "./common";
+const integratedSource = (code: string) => code === "pncp" || code === "compras.gov.br" ? code : null;
+
 export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
   const query = trpc.admin.sources.list.useQuery(undefined, {
     enabled: isAdmin,
@@ -44,6 +46,8 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
     onSuccess: result => toast.info(`${result.source}: HTTP ${result.httpStatus} em ${result.elapsedMs} ms. ${result.warning}`),
     onError: error => toast.error(error.message),
   });
+  const sePreview = trpc.admin.sources.previewComprasnetSe.useMutation({ onError: error => toast.error(error.message) });
+  const rsPreview = trpc.admin.sources.previewLicitaCon.useMutation({ onError: error => toast.error(error.message) });
   const [taskUids, setTaskUids] = useState<Record<string, string>>({});
   const [sourceConfirmation, setSourceConfirmation] = useState<{ title: string; description: string; action: () => void } | null>(null);
   const [frequencyMinutes, setFrequencyMinutes] = useState<
@@ -78,7 +82,7 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
       automaticStatus === "Falhou" || source.status === "error" ? "Com falha" :
       automaticStatus === "Concluída" || source.status === "active" ? "Operacional" :
       "Sem confirmação";
-    return { source, scheduled, automaticStatus, health };
+    return { source, integrated: integratedSource(source.code), scheduled, automaticStatus, health };
   });
   const groups = [
     {
@@ -88,7 +92,7 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
       border: "border-emerald-200",
       tone: "bg-emerald-50 text-emerald-800",
       empty: "Nenhuma fonte habilitada está operacional no momento.",
-      rows: sourceRows.filter(({ source, health }) => source.enabled && health === "Operacional"),
+      rows: sourceRows.filter(({ source, integrated, health }) => integrated && source.enabled && health === "Operacional"),
     },
     {
       id: "attention",
@@ -97,19 +101,20 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
       border: "border-amber-200",
       tone: "bg-amber-50 text-amber-900",
       empty: "Nenhuma fonte habilitada precisa de atenção.",
-      rows: sourceRows.filter(({ source, health }) => source.enabled && health !== "Operacional"),
+      rows: sourceRows.filter(({ source, integrated, health }) => integrated && source.enabled && health !== "Operacional"),
     },
     {
       id: "disabled",
       label: "Fontes desativadas",
-      description: "Integrações pausadas. Não participam das sincronizações enquanto estiverem desativadas.",
+      description: "Fontes pausadas ou cadastradas como referência, ainda sem coleta.",
       border: "border-slate-200",
       tone: "bg-slate-100 text-slate-700",
       empty: "Nenhuma fonte está desativada.",
-      rows: sourceRows.filter(({ source }) => !source.enabled),
+      rows: sourceRows.filter(({ source, integrated }) => !integrated || !source.enabled),
     },
   ];
-  const scheduledTaskCount = allSources.filter(source => Boolean(source.configuration?.scheduledTaskUid)).length;
+  const schedulableSources = allSources.filter(source => integratedSource(source.code));
+  const scheduledTaskCount = schedulableSources.filter(source => Boolean(source.configuration?.scheduledTaskUid)).length;
   return (
     <>
       {groups.map(group => (
@@ -122,7 +127,7 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
             <span className={`rounded-full px-3 py-1 text-xs font-bold ${group.tone}`}>{group.rows.length} {group.rows.length === 1 ? "fonte" : "fontes"}</span>
           </div>
           {group.rows.length === 0 && <p className="rounded-xl border border-dashed border-slate-200 bg-white p-4 text-sm text-slate-500">{group.empty}</p>}
-          {group.rows.map(({ source, scheduled, automaticStatus, health }) => (
+          {group.rows.map(({ source, integrated, scheduled, automaticStatus, health }) => (
             <article key={source.code} className={`rounded-xl border bg-white p-4 sm:p-5 ${group.border}`}>
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="min-w-0">
@@ -152,16 +157,17 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
                   })()}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${health === "Com falha" && source.enabled ? "bg-rose-50 text-rose-800" : group.tone}`}>{source.enabled ? health : "Desativada"}</span>
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${health === "Com falha" && source.enabled ? "bg-rose-50 text-rose-800" : group.tone}`}>{!integrated ? "Sem coletor integrado" : source.enabled ? health : "Desativada"}</span>
                 </div>
               </div>
+              {integrated ? <>
               <div className="mt-4 flex flex-wrap items-center gap-3">
                 <button
                   disabled={!source.enabled || run.isPending}
                   className="inline-flex items-center gap-2 rounded-lg bg-[#102B4E] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                   onClick={() =>
                     run.mutate({
-                      sourceCode: source.code as "pncp" | "compras.gov.br",
+                      sourceCode: integrated,
                       daysBack: 7,
                       modalityCodes: [6],
                       maxPages: 1,
@@ -183,10 +189,10 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
                       setSourceConfirmation({
                         title: `Desativar ${source.name}?`,
                         description: `A fonte ${source.name} deixará de participar das sincronizações habilitadas. O catálogo existente não será apagado, mas novas oportunidades dessa origem poderão deixar de chegar até a reativação.`,
-                        action: () => configure.mutate({ code: source.code as "pncp" | "compras.gov.br", enabled: false }),
+                        action: () => configure.mutate({ code: integrated, enabled: false }),
                       });
                     } else {
-                      configure.mutate({ code: source.code as "pncp" | "compras.gov.br", enabled: true });
+                      configure.mutate({ code: integrated, enabled: true });
                     }
                   }}
                 >
@@ -224,7 +230,7 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
                         toast.error("A frequência deve ser um número inteiro entre 5 e 1440 minutos.");
                         return;
                       }
-                      configure.mutate({ code: source.code as "pncp" | "compras.gov.br", frequencySeconds: minutes * 60 });
+                      configure.mutate({ code: integrated, frequencySeconds: minutes * 60 });
                     }}
                   >
                     Salvar frequência
@@ -255,7 +261,7 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
                     disabled={saveTask.isPending}
                     onClick={() =>
                       saveTask.mutate({
-                        code: source.code as "pncp" | "compras.gov.br",
+                        code: integrated,
                         taskUid:
                           taskUids[source.code] ??
                           String(source.configuration?.scheduledTaskUid ?? ""),
@@ -270,6 +276,7 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
                   </span>
                 </div>
               </details>
+              </> : <p className="mt-3 text-xs text-slate-600">Cadastro de referência. Ainda não há coleta manual nem automática nesta origem.</p>}
               {source.lastError && (
                 <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-4"><p className="flex items-center gap-2 text-sm font-semibold text-rose-800"><CircleAlert size={15}/> Último erro registrado</p><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-rose-900">{source.lastError}</p><p className="mt-2 text-xs text-rose-700">Consulte também as execuções recentes abaixo para comparar horário, status e quantidade de erros.</p></div>
               )}
@@ -328,7 +335,7 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
         <AdminPagination total={query.data?.runs.filter((r: any) => (runStatus === "all" || r.run.status === runStatus) && String(r.sourceName ?? "").toLowerCase().includes(runSearch.toLowerCase())).length ?? 0} page={runPage} pageSize={runPageSize} onPageChange={setRunPage} onPageSizeChange={size => { setRunPageSize(size); setRunPage(1); }} />
       </section>
       <div className="rounded-xl border border-cyan-200 bg-cyan-50 p-4 text-sm text-cyan-950">
-        <strong>Tarefas externas vinculadas: {scheduledTaskCount} de {allSources.length}.</strong> Essas associações são opcionais e não determinam se a coleta automática principal está ativa. Confira o resultado da última coleta automática em cada fonte.
+        <strong>Tarefas externas vinculadas: {scheduledTaskCount} de {schedulableSources.length}.</strong> Essas associações são opcionais e não determinam se a coleta automática principal está ativa. Confira o resultado da última coleta automática em cada fonte.
       </div>
       <section className="rounded-xl border border-slate-200 bg-white p-5">
         <h2 className="font-semibold text-[#102B4E]">Recuperação direcionada de licitações — PNCP</h2>
@@ -378,7 +385,25 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
               <p className="mt-2 text-xs text-slate-500">Prioridade: {candidate.priority}</p>
               <div className="mt-2">
               <a href={candidate.url} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-cyan-800 hover:underline">Consultar fonte <ExternalLink size={13}/></a>
-              {(candidate.name.includes("TCE-RS") || candidate.name.includes("Dados Abertos")) && <button type="button" disabled={candidateProbe.isPending} onClick={() => candidateProbe.mutate({ source: candidate.name.includes("TCE-RS") ? "tce-rs" : "dados-gov" })} className="mt-3 block rounded-lg border border-cyan-200 px-3 py-2 text-xs font-semibold text-cyan-900 hover:bg-cyan-50 disabled:opacity-50">Testar acesso ao catálogo</button>}
+              {candidate.name.startsWith("ComprasNet.SE") && (
+                <>
+                  <button type="button" disabled={sePreview.isPending} onClick={() => sePreview.mutate()} className="mt-3 block rounded-lg border border-cyan-200 px-3 py-2 text-xs font-semibold text-cyan-900 hover:bg-cyan-50 disabled:opacity-50">{sePreview.isPending ? "Consultando…" : "Consultar dispensas em disputa"}</button>
+                  {sePreview.isError && <p role="alert" className="mt-2 text-xs text-rose-800">{sePreview.error.message}</p>}
+                  {sePreview.isSuccess && <div aria-live="polite" className="mt-3 rounded-lg border border-cyan-100 bg-cyan-50 p-3 text-xs text-cyan-950">
+                    <p><strong>{sePreview.data.records.length} em disputa</strong> de {sePreview.data.recognized} registros reconhecidos na listagem. Consulta: {dateTime(sePreview.data.checkedAt)}.</p>
+                    {sePreview.data.records.length > 0 && <ul className="mt-2 space-y-1">{sePreview.data.records.map(record => <li key={`${record.agency}:${record.notice}`}>{record.agency} · {record.notice} · até {dateTime(record.deadline)}</li>)}</ul>}
+                    <p className="mt-2">Prévia da listagem pública. Nenhuma oportunidade importada.</p>
+                  </div>}
+                </>
+              )}
+              {candidate.name.startsWith("TCE-RS") && (
+                <>
+                  <button type="button" disabled={rsPreview.isPending} onClick={() => rsPreview.mutate()} className="mt-3 block rounded-lg border border-cyan-200 px-3 py-2 text-xs font-semibold text-cyan-900 hover:bg-cyan-50 disabled:opacity-50">{rsPreview.isPending ? "Consultando…" : "Verificar arquivo de licitações"}</button>
+                  {rsPreview.isError && <p role="alert" className="mt-2 text-xs text-rose-800">{rsPreview.error.message}</p>}
+                  {rsPreview.isSuccess && <p aria-live="polite" className="mt-3 rounded-lg border border-cyan-100 bg-cyan-50 p-3 text-xs text-cyan-950"><a className="font-semibold underline" href={rsPreview.data.archiveUrl} target="_blank" rel="noreferrer">Consolidado {rsPreview.data.year} (CSV em ZIP)</a> confirmado no catálogo. Atualização informada pelo catálogo: {dateTime(rsPreview.data.metadataUpdatedAt)}. Este teste não valida prazos dos editais.</p>}
+                </>
+              )}
+              {candidate.name === "Portal Brasileiro de Dados Abertos" && <button type="button" disabled={candidateProbe.isPending} onClick={() => candidateProbe.mutate({ source: "dados-gov" })} className="mt-3 block rounded-lg border border-cyan-200 px-3 py-2 text-xs font-semibold text-cyan-900 hover:bg-cyan-50 disabled:opacity-50">Testar acesso ao catálogo</button>}
               </div>
             </article>
           ))}

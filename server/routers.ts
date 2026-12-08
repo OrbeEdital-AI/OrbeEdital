@@ -1,5 +1,6 @@
 import { trackedPncpUrls } from "./services/trackedPncp";
-import { probeCandidateSource } from "./connectors/candidate-sources";
+import { previewLicitaCon, probeCandidateSource } from "./connectors/candidate-sources";
+import { COMPRASNET_SE_DISPENSAS, previewComprasnetSeDispensas } from "./connectors/comprasnet-se-preview";
 import { probeTcePe } from "./connectors/tce-pe";
 import { probeSergipe } from "./connectors/sergipe";
 import { runRadarAutomatic } from "./services/orberadar-automatic";
@@ -552,14 +553,17 @@ export const appRouter = router({
       };
     }),
     sources: router({
+      previewComprasnetSe: sourceOperatorProcedure.mutation(() => previewComprasnetSeDispensas()),
+      previewLicitaCon: sourceOperatorProcedure.mutation(() => previewLicitaCon()),
       candidateCatalog: sourceOperatorProcedure.query(() => ({
         visibility: "admin_only" as const,
         reviewedAt: "2026-11-19",
         candidates: [
-          { name: "TCE-RS — LicitaCon", url: "https://dados.tce.rs.gov.br/", access: "Arquivos CSV públicos; não é API REST confirmada", priority: "alta", status: "avaliar", notes: "Avaliar atualizações diárias, oportunidades abertas e deduplicação com PNCP." },
+          { name: "ComprasNet.SE — Dispensas", url: COMPRASNET_SE_DISPENSAS, access: "Consulta pública do Governo de Sergipe, sem login.", priority: "alta", status: "piloto de consulta", notes: "Prévia das dispensas visíveis em disputa com prazo válido. Não importa nem publica oportunidades." },
+          { name: "TCE-RS — LicitaCon", url: "https://dados.tce.rs.gov.br/", access: "Consolidado anual público em CSV compactado.", priority: "alta", status: "catálogo confirmado", notes: "Verificar o arquivo e a atualização do catálogo. Abertura, prazo de propostas e duplicidade ainda não homologados." },
           { name: "Portal da Transparência — CGU", url: "https://api.portaldatransparencia.gov.br/", access: "API documentada; requer chave de acesso", priority: "média", status: "avaliar acesso", notes: "Verificar elegibilidade gratuita e sobreposição com Compras.gov.br." },
           { name: "TCE-PE — Dados Abertos / LICON", url: "https://sistemas.tce.pe.gov.br/DadosAbertos/Exemplo!listar", access: "API pública JSON/XML com métodos LicitacaoUG, LicitacoesDetalhes e LicitacoesDocumentos", priority: "alta", status: "avaliar", notes: "Cobertura estadual e municipal de Pernambuco; verificar atualização, prazos e quais processos continuam abertos antes de importar." },
-          { name: "SECC Sergipe — Licitações", url: "https://portal.cge.se.gov.br/secc/transparencia/LGPDeGovernoDigital/DadosAbertos", access: "API pública sem cadastro, exportação de licitações em JSON/CSV", priority: "alta", status: "avaliar", notes: "Validar escopo dos órgãos, filtros de data, atualidade e situações abertas antes de integrar." },
+          { name: "SECC Sergipe — Licitações", url: "https://portal.cge.se.gov.br/secc/transparencia/LGPDeGovernoDigital/DadosAbertos", access: "Exportação da Secretaria de Estado da Casa Civil; não é a lista estadual de dispensas", priority: "alta", status: "avaliar", notes: "Validar escopo dos órgãos, filtros de data, atualidade e situações abertas antes de integrar." },
           { name: "Portal Brasileiro de Dados Abertos", url: "https://dados.gov.br/", access: "Catálogo público de bases e APIs; não fornece diretamente licitações", priority: "alta", status: "descoberta", notes: "Usar no OrbeRadar para descobrir fontes municipais e estaduais." },
         ],
       })),
