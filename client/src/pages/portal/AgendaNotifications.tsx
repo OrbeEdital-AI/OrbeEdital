@@ -347,7 +347,7 @@ export function NotificationsPage() {
         query.error ? <p className="rounded-xl border border-rose-200 bg-white p-5 text-sm text-rose-700">{query.error.message}</p> :
         !data?.items.length ? (
           <section className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
-            <Bell className="mx-auto text-slate-400" size={30} /><h3 className="mt-3 font-semibold text-[#102B4E]">Nenhuma notificação por enquanto</h3><p className="mt-1 text-sm text-slate-500">Os avisos relacionados aos prazos das suas oportunidades favoritas aparecerão aqui.</p>
+            <Bell className="mx-auto text-slate-400" size={30} /><h3 className="mt-3 font-semibold text-[#102B4E]">Nenhuma notificação por enquanto</h3><p className="mt-1 text-sm text-slate-500">Os avisos de prazo e as mudanças confirmadas nos editais que você acompanha aparecem aqui.</p>
           </section>
         ) : (
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -361,6 +361,7 @@ export function NotificationsPage() {
                       {item.message && <p className="mt-1 text-sm leading-6 text-slate-600">{item.message}</p>}
                       <div className="mt-3 flex flex-wrap gap-3">
                         {item.href && <Link href={item.href} className="inline-flex items-center gap-1 text-sm font-semibold text-cyan-800 hover:underline">Ver oportunidade <ExternalLink size={13} /></Link>}
+                        {item.officialUrl && <a href={item.officialUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm font-semibold text-cyan-800 hover:underline">Conferir no PNCP <ExternalLink size={13} /></a>}
                         {!item.readAt && <button onClick={() => markRead.mutate({ id: item.id })} className="text-sm font-medium text-slate-500 hover:text-[#102B4E]">Marcar como lida</button>}
                       </div>
                     </div>

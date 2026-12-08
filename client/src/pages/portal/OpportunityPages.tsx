@@ -612,13 +612,19 @@ export function OpportunityDetailPage() {
             </p>
           </div>
           <button
-            aria-label="Alternar favorito"
-            className={`rounded-lg border p-2.5 ${item.isFavorite ? "border-rose-200 bg-rose-50 text-rose-600" : "text-slate-500"}`}
+            aria-pressed={item.isFavorite}
+            disabled={favorite.isPending}
+            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold disabled:opacity-50 ${item.isFavorite ? "border-rose-200 bg-rose-50 text-rose-700" : "text-slate-700"}`}
             onClick={() => favorite.mutate({ opportunityId: item.id })}
           >
             <Heart size={19} fill={item.isFavorite ? "currentColor" : "none"} />
+            {item.tracking ? (item.isFavorite ? "Parar de acompanhar" : "Acompanhar edital") : (item.isFavorite ? "Remover dos favoritos" : "Salvar nos favoritos")}
           </button>
         </div>
+        {item.isFavorite && item.tracking && <div className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+          <p>Acompanhamento ativo. Mudanças confirmadas no PNCP aparecem na <Link href="/app/notifications" className="font-semibold text-cyan-800 underline">Central de notificações</Link>.</p>
+          <p className="mt-1 text-xs">{item.tracking.checkedAt ? `Última conferência do prazo e da situação no PNCP: ${dateTime(item.tracking.checkedAt)}.` : "Aguardando a primeira conferência automática no PNCP."}{item.tracking.detailFailed ? " A última tentativa não confirmou os dados; confira a fonte oficial." : ""}</p>
+        </div>}
         <div className="mt-6 grid gap-4 border-t pt-5 sm:grid-cols-2 lg:grid-cols-4">
           {[
             ["Modalidade", item.modality],
@@ -631,7 +637,7 @@ export function OpportunityDetailPage() {
             ["Valor estimado", money(item.estimatedValue)],
             ["Publicação", date(item.publicationDate)],
             ["Abertura", date(item.openingDate)],
-            ["Prazo de propostas", date(item.proposalDeadline)],
+            ["Prazo de propostas", dateTime(item.proposalDeadline)],
             ["Extraída em", dateTime(item.lastSyncedAt)],
           ].map(([label, value]) => (
             <div key={label}>

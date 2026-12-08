@@ -1,3 +1,4 @@
+import { trackedPncpUrls } from "./services/trackedPncp";
 import { probeCandidateSource } from "./connectors/candidate-sources";
 import { probeTcePe } from "./connectors/tce-pe";
 import { probeSergipe } from "./connectors/sergipe";
@@ -285,8 +286,15 @@ export const appRouter = router({
         .where(eq(notifications.userId, ctx.user.id))
         .orderBy(desc(notifications.createdAt))
         .limit(100);
+      const opportunityIds = [...new Set(rows.flatMap(item =>
+        item.opportunityId && ["deadline_extended", "tracked_deadline_changed", "reopened", "status_blocked", "tracked_status_changed", "tracked_pncp_update"].includes(item.type)
+          ? [item.opportunityId] : [],
+      ))];
+      const related = opportunityIds.length ? await db.select({ id: opportunities.id, controlNumber: opportunities.controlNumber })
+        .from(opportunities).where(inArray(opportunities.id, opportunityIds)) : [];
+      const officialLinks = new Map(related.map(item => [item.id, trackedPncpUrls(item.controlNumber)?.publicUrl ?? null]));
       return {
-        items: rows,
+        items: rows.map(item => ({ ...item, officialUrl: item.opportunityId ? officialLinks.get(item.opportunityId) ?? null : null })),
         unread: rows.filter(item => !item.readAt).length,
       };
     }),

@@ -1,3 +1,4 @@
+import { TRACKED_DETAIL_FRESH_DAYS } from "./trackedPncp";
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, lte, or, sql, sum } from "drizzle-orm";
 import {
   companyMembers,
@@ -70,10 +71,14 @@ function rawRecord(opportunity: typeof opportunities.$inferSelect): Record<strin
 function presentOpportunity(opportunity: typeof opportunities.$inferSelect) {
   const raw = rawRecord(opportunity);
   const { rawData: _rawData, ...publicOpportunity } = opportunity;
+  const follow = opportunity.rawData?.pncpFollow as { statusVerified?: boolean; verifiedAt?: string; detailFailed?: boolean; documentsVerifiedAt?: string } | undefined;
+  const tracking = opportunity.controlNumber && /^\d{14}-1-\d+\/\d{4}$/.test(opportunity.controlNumber)
+    ? { checkedAt: follow?.verifiedAt ?? null, detailFailed: follow?.detailFailed === true, documentsCheckedAt: follow?.documentsVerifiedAt ?? null }
+    : null;
   return {
-    ...publicOpportunity,
+    ...publicOpportunity, tracking,
     sourceUrl: buildPncpDetailUrl({ agencyCnpj: opportunity.agencyCnpj, raw }),
-    status: normalizeProcurementStatus(raw, opportunity.status),
+    status: follow?.statusVerified && follow.verifiedAt && Date.parse(follow.verifiedAt) > Date.now() - TRACKED_DETAIL_FRESH_DAYS * 86_400_000 ? opportunity.status : normalizeProcurementStatus(raw, opportunity.status),
     deadlineExtended: hasDeadlineExtension(raw),
   };
 }

@@ -1,3 +1,4 @@
+import { TRACKED_DETAIL_FRESH_DAYS } from "./trackedPncp";
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { connectors, favorites, notifications, opportunities, opportunityHistory, syncRuns } from "../../drizzle/schema";
@@ -315,11 +316,16 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
               continue;
             }
 
-            const change = comparableChanges(existing, next);
             const existingRaw = existing.rawData && typeof existing.rawData === "object" ? existing.rawData : {};
+            const follow = existingRaw.pncpFollow as { deadlineVerified?: boolean; statusVerified?: boolean; verifiedAt?: string } | undefined;
+            const recentFollow = follow?.verifiedAt && Date.parse(follow.verifiedAt) > Date.now() - TRACKED_DETAIL_FRESH_DAYS * 86_400_000;
+            // Individually verified PNCP fields must not regress when list feeds lag.
+            if (recentFollow && follow?.deadlineVerified) next.proposalDeadline = existing.proposalDeadline;
+            if (recentFollow && follow?.statusVerified) next.status = existing.status;
+            const change = comparableChanges(existing, next);
             const { connectorId: _incomingConnectorId, sourceKey: _incomingSourceKey, ...incomingValues } = next;
             const rawData = existing.connectorId === source.id
-              ? next.rawData
+              ? { ...next.rawData, ...(follow ? { pncpFollow: follow } : {}) }
               : {
                   ...existingRaw,
                   observedSources: [...new Set([
@@ -388,10 +394,10 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
                   publicationDate: sql`excluded.publication_date`,
                   openingDate: sql`excluded.opening_date`,
                   sessionAt: sql`excluded.session_at`,
-                  proposalDeadline: sql`excluded.proposal_deadline`,
+                  proposalDeadline: sql`case when ${opportunities.rawData}->'pncpFollow'->>'deadlineVerified' = 'true' and (${opportunities.rawData}->'pncpFollow'->>'verifiedAt') > ${new Date(Date.now() - TRACKED_DETAIL_FRESH_DAYS * 86_400_000).toISOString()} then ${opportunities.proposalDeadline} else excluded.proposal_deadline end`,
                   estimatedValue: sql`excluded.estimated_value`,
                   awardedValue: sql`excluded.awarded_value`,
-                  status: sql`excluded.status`,
+                  status: sql`case when ${opportunities.rawData}->'pncpFollow'->>'statusVerified' = 'true' and (${opportunities.rawData}->'pncpFollow'->>'verifiedAt') > ${new Date(Date.now() - TRACKED_DETAIL_FRESH_DAYS * 86_400_000).toISOString()} then ${opportunities.status} else excluded.status end`,
                   judgmentCriterion: sql`excluded.judgment_criterion`,
                   disputeMode: sql`excluded.dispute_mode`,
                   sourceUrl: sql`excluded.source_url`,
@@ -400,7 +406,7 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
                   itemCount: sql`excluded.item_count`,
                   lastSourceUpdateAt: sql`excluded.last_source_update_at`,
                   lastSyncedAt: sql`excluded.last_synced_at`,
-                  rawData: sql`excluded.raw_data`,
+                  rawData: sql`case when ${opportunities.rawData} ? 'pncpFollow' then coalesce(excluded.raw_data, '{}'::jsonb) || jsonb_build_object('pncpFollow', ${opportunities.rawData}->'pncpFollow') else excluded.raw_data end`,
                   updatedAt: sql`excluded.updated_at`,
                 },
               });

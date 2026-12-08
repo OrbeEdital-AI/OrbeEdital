@@ -8,6 +8,7 @@ import { auditLogs, connectors } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { syncConnector } from "./ingestion";
 import { collectScheduledPncp } from "./pncpScheduled";
+import { refreshTrackedPncp } from "./trackedPncp";
 import { dispatchDeadlineNotifications } from "./deadlineNotifications";
 
 const COOKIE_NAME = "app_session_id";
@@ -134,7 +135,13 @@ async function syncScheduledSource(source: typeof connectors.$inferSelect) {
 export async function handleScheduledSync(req: Request) {
   const taskUid = await resolveScheduledTask(req);
   if (taskUid === "supabase-cron:all-sources" && req.query?.task === "items") {
-    const result = await indexPncpItems(80);
+    const [result, tracked] = await Promise.all([
+      indexPncpItems(80),
+      refreshTrackedPncp().catch(() => ({ unavailable: true })),
+    ]);
+    await getDb().insert(auditLogs).values({
+      action: "source.follow.checked", entityType: "connector", entityId: "pncp", details: tracked,
+    }).catch(() => undefined);
     await getDb().insert(auditLogs).values({ action: "source.items.indexed", entityType: "connector", entityId: "pncp", details: result }).catch(() => undefined);
     return { status: "indexed" as const, ...result };
   }
