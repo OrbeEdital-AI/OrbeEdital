@@ -1,13 +1,13 @@
 import { classifyRadarRecord, type RadarClassification } from "./orberadar-official";
 import { getPool } from "../db";
 type Run = {id:string;source:string;started_at:Date;finished_at:Date|null;status:string;candidate_count:number;failures:unknown};
-type Payload = {object?:string;title?:string;deadlineEvidence?:string;sessionEvidence?:string;comparison?:string};
+type Payload = {object?:string;title?:string;deadlineEvidence?:string;sessionEvidence?:string;comparison?:string;radarPublication?:{status:"published"|"already_present"|"unconfirmed";opportunityId?:string}};
 type Candidate = {id:string;source:string;publication_id:string;source_url:string;first_seen_at:Date;last_seen_at:Date;review_status:string;
   payload:Payload|null;checked_at:Date|null;manual_deadline:Date|null};
 
 export async function listRadarReview() {
  const pool=getPool();
- const [runs,candidates,sources]=await Promise.all([
+ const [runs,candidates,sources,pncp]=await Promise.all([
    pool.query<Run>("select id,source,started_at,finished_at,status,candidate_count,failures from orberadar_private.runs order by started_at desc limit 30"),
    pool.query<Candidate>(`select c.id,c.source,c.publication_id,c.source_url,c.first_seen_at,c.last_seen_at,c.review_status,
       o.payload,o.extracted_at as checked_at,v.deadline as manual_deadline
@@ -21,6 +21,11 @@ export async function listRadarReview() {
         (select count(*)::int from orberadar_private.candidates c where c.source=s.source and c.first_seen_at>=now()-interval '7 days') as new_candidates_7d
       from (values ('amm-mt'),('amm-mg')) s(source)
       left join lateral (select started_at,status,candidate_count,failures from orberadar_private.runs where source=s.source order by started_at desc limit 1) r on true`),
+   pool.query<{checked_at:Date;published:number;checked:number;modality:number}>(
+     `select created_at as checked_at, (details->>'published')::int as published,
+       (details->>'checked')::int as checked, (details->>'modality')::int as modality
+       from audit_logs where action='orberadar.pncp.page' and entity_type='connector'
+       order by created_at desc limit 1`),
  ]);
  const now = new Date();
  const classified=candidates.rows.map(({checked_at,manual_deadline,...candidate})=>({
@@ -36,6 +41,7 @@ export async function listRadarReview() {
  return {
    runs:runs.rows,candidates:sorted,
    overview:{
+     pncp:pncp.rows[0]??null,
      sources:sources.rows.map(row=>({source:row.source,lastRunAt:row.started_at,lastStatus:row.status,lastCandidateCount:row.candidate_count,newCandidates7d:row.new_candidates_7d,completionErrors:row.errors})),
      totals:{candidates:classified.length,publishedDeadline:count("published_deadline"),expiredDeadline:count("expired_deadline"),
        possibleDuplicate:count("possible_duplicate"),needsEvidence:count("needs_evidence"),changedNotice:count("changed_notice"),manualVerified:count("manual_verified")},

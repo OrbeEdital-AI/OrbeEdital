@@ -28,6 +28,13 @@ export function radarPlainText(html: string): string {
   const entities: Record<string,string> = {nbsp:" ",amp:"&",lt:"<",gt:">",quot:'"',apos:"'",ordm:"º",ordf:"ª",ccedil:"ç",atilde:"ã",otilde:"õ",aacute:"á",eacute:"é",iacute:"í",oacute:"ó",uacute:"ú",acirc:"â",ecirc:"ê",ocirc:"ô",agrave:"à"};
   return region.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi," ").replace(/<[^>]*>/g," ").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,(entity,key:string)=>{ if(key.startsWith("#")) { const value=key[1]?.toLowerCase()==="x"?parseInt(key.slice(2),16):Number(key.slice(1)); return value>0&&value<=0x10ffff&&!(value>=0xd800&&value<=0xdfff)?String.fromCodePoint(value):entity; } const decoded=entities[key.toLowerCase()]; return decoded ? (key[0]===key[0].toUpperCase()?decoded.toUpperCase():decoded) : entity; }).replace(/\s+/g," ").trim();
 }
+/** Extract only the gazette issuer label, not a city mentioned in the notice. */
+export function ammMtMunicipality(html: string): string | null {
+  const beforeBody = html.split(/<div\b[^>]*\bid=["']publication-text["']/iu);
+  if (beforeBody.length < 2) return null;
+  const match = /\bPref\.\s+([^<>]{2,100})<\/[^>]+>\s*$/iu.exec(beforeBody[0]);
+  return match ? radarPlainText(match[1]).trim() || null : null;
+}
 /** Public notices only. A bounded historical revisit shares the same 12-request budget. */
 export async function runAmmMtPilot(now = new Date(), request: typeof fetch = fetch, options: {
   recentRechecks?: RadarCandidate[]; signal?: AbortSignal;
@@ -61,7 +68,7 @@ export async function runAmmMtPilot(now = new Date(), request: typeof fetch = fe
       const plain = radarPlainText(html);
       const isNotice = /aviso\s+(?:de\s+)?(?:abertura\s+de\s+)?licita|aviso\s+de\s+dispensa/iu.test(plain);
       const isChange = isRadarChangeTitle(candidate.title) && /licita[çc][ãa]o|preg[ãa]o|concorr[êe]ncia|dispensa/iu.test(candidate.title+" "+plain.slice(0,550));
-      if(isNotice || isChange) notices.push({...parseRadarNotice(candidate,plain),pncpControl:noticePncpControl(html,plain)});
+      if(isNotice || isChange) notices.push({...parseRadarNotice(candidate,plain),pncpControl:noticePncpControl(html,plain), municipality: ammMtMunicipality(html)});
     } catch(error) {
       failures.push(candidate.publicationId + ": " + (signal?.aborted ? "limite de tempo da rodada" : error instanceof Error ? error.message : "falha de leitura"));
     }

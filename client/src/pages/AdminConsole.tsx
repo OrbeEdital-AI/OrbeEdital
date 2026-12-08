@@ -600,7 +600,10 @@ function RadarPilotPage() {
      <div className="min-w-0">
        <p className="text-xs font-bold uppercase tracking-wider text-cyan-800">Operação de dados</p>
        <h2 id="radar-operation" className="mt-1 text-xl font-bold text-[#102B4E]">Coleta e triagem do OrbeRadar</h2>
-       <p className="mt-1 max-w-3xl text-sm text-slate-600">Aqui aparecem os resultados registrados e o motivo da classificação de cada candidato. A triagem é privada: não publica oportunidades no portal do cliente.</p>
+       <p className="mt-1 max-w-3xl text-sm text-slate-600">O Radar procura lacunas no PNCP e nos avisos da AMM-MT. Publica no portal do cliente apenas registros oficiais confirmados, com prazo vigente e sem duplicidade.</p>
+       {review.data?.overview.pncp && <p className="mt-2 text-xs text-slate-600">
+         Última varredura complementar do PNCP em MT: {time(review.data.overview.pncp.checked_at)} · {review.data.overview.pncp.checked} registros conferidos · {review.data.overview.pncp.published} publicados.
+       </p>}
      </div>
      <button type="button" className={updateButton} onClick={()=>void review.refetch()} disabled={review.isFetching}><RefreshCw size={15} aria-hidden="true"/>Atualizar painel</button>
    </div>
@@ -666,7 +669,12 @@ function RadarPilotPage() {
              <span className={"rounded-full px-2 py-1 text-xs font-semibold " + status.badge}>{status.label}</span>
            </div>
            <h3 className="mt-2 break-words font-semibold text-[#102B4E]">{c.payload?.object ?? c.payload?.title ?? c.publication_id}</h3>
-           <p className="mt-2 text-sm text-slate-700">{c.automaticReason}</p>
+           {c.payload?.radarPublication?.status === "published" || c.payload?.radarPublication?.status === "already_present"
+             ? <p className="mt-2 text-sm font-semibold text-emerald-800">
+                 {c.payload.radarPublication.status==="published" ? "Publicado pelo OrbeRadar" : "Já consta no catálogo"}
+                 {c.payload.radarPublication.opportunityId && <a className="ml-2 underline" href={`/app/opportunities/${c.payload.radarPublication.opportunityId}`}>Ver oportunidade</a>}
+               </p>
+             : <p className="mt-2 text-sm text-slate-700">{c.automaticReason}</p>}
            {c.officialStatus && <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800">
              <strong>{c.officialStatus === "open" ? "Recebimento aberto na consulta oficial" : "Recebimento não estava aberto na consulta oficial"}</strong>
              {c.officialCheckedAt && <span> · {time(c.officialCheckedAt)}</span>}

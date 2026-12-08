@@ -55,7 +55,7 @@ function modalityStatus(record: ProcurementRecord): string {
   return normalizeProcurementStatus(record.raw);
 }
 
-function normalizeRecord(record: ProcurementRecord, sourceId: string, sourceCode: SourceCode) {
+export function normalizeRecord(record: ProcurementRecord, sourceId: string, sourceCode: SourceCode) {
   const raw = record.raw;
   const unit = raw.unidadeOrgao && typeof raw.unidadeOrgao === "object" && !Array.isArray(raw.unidadeOrgao)
     ? raw.unidadeOrgao as Record<string, unknown>
