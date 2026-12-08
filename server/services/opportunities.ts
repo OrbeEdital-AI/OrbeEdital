@@ -144,11 +144,16 @@ export async function searchOpportunities(filters: OpportunityFilters, userId: s
   if (filters.query?.trim()) {
     // Searches by item are the expensive path. Count and return the page from
     // one evaluation of the predicate rather than scanning items twice.
-    const found = await db.select({
-      opportunity: opportunities, sourceName: connectors.name, sourceCode: connectors.code,
-      total: sql<number>`count(*) over ()`.mapWith(Number),
+    const matchedPage = db.select({
+      id: opportunities.id,
+      total: sql<number>`count(*) over ()`.mapWith(Number).as("search_total"),
     }).from(opportunities).innerJoin(connectors, eq(opportunities.connectorId, connectors.id)).where(where)
-      .orderBy(desc(opportunities.publicationDate), desc(opportunities.lastSyncedAt), asc(opportunities.id)).limit(pageSize).offset(offset);
+      .orderBy(desc(opportunities.publicationDate), desc(opportunities.lastSyncedAt), asc(opportunities.id)).limit(pageSize).offset(offset).as("matched_page");
+    // Keep large notice payloads out of the sort/window; hydrate only this page.
+    const found = await db.select({
+      opportunity: opportunities, sourceName: connectors.name, sourceCode: connectors.code, total: matchedPage.total,
+    }).from(matchedPage).innerJoin(opportunities, eq(opportunities.id, matchedPage.id)).innerJoin(connectors, eq(opportunities.connectorId, connectors.id))
+      .orderBy(desc(opportunities.publicationDate), desc(opportunities.lastSyncedAt), asc(opportunities.id));
     rows = found;
     const [fallback] = !found.length && offset
       ? await db.select({ total: count() }).from(opportunities).innerJoin(connectors, eq(opportunities.connectorId, connectors.id)).where(where)

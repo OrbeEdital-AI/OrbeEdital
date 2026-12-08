@@ -64,9 +64,14 @@ export function parseOpportunityText(input: string): OpportunityTextQuery | null
 export function opportunityTextMatch(field: SQL, query: OpportunityTextQuery): SQL {
   const value = sql`translate(lower(${field}), ${SEARCH_ACCENTED}, ${SEARCH_PLAIN})`;
   const like = (t: string) => sql`${value} like ${"%" + escapeLike(t) + "%"}`;
+  const probe = (t: string) => {
+    // Numeric fragments are unchanged by accent folding.
+    const cheapValue = /^[0-9.,]+$/.test(t) ? field : value;
+    return sql`${cheapValue} like ${"%" + escapeLike(t) + "%"}`;
+  };
   if (query.phrase !== undefined) return like(query.phrase);
   return or(...query.branches.map(branch => {
-    const prefilter = and(...branch.technical.map(t => or(...t.coarse.map(like))!));
+    const prefilter = and(...branch.technical.map(t => or(...t.coarse.map(probe))!));
     const lexical = branch.lexical.length ? or(
       and(...branch.lexical.map(like))!,
       sql`to_tsvector('portuguese', ${field}) @@ plainto_tsquery('portuguese', ${branch.lexical.join(" ")})`,
