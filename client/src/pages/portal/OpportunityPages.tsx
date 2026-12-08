@@ -258,6 +258,7 @@ export function SearchPanel({
 }) {
   const [draft, setDraft] = useState(query);
   const [searchName, setSearchName] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const utils = trpc.useUtils();
   const save = trpc.savedSearches.create.useMutation({
     onSuccess: async () => {
@@ -280,11 +281,15 @@ export function SearchPanel({
         className="grid gap-3 md:grid-cols-[1fr_150px_190px_auto]"
         onSubmit={async e => {
           e.preventDefault();
+          if (submitting) return;
+          setSubmitting(true);
           try {
-            setQuery(draft);
             await onSearch();
+            setQuery(draft);
           } catch (error) {
             toast.error(error instanceof Error ? error.message : "Não foi possível registrar a pesquisa.");
+          } finally {
+            setSubmitting(false);
           }
         }}
       >
@@ -347,8 +352,8 @@ export function SearchPanel({
           <option value="pncp">PNCP</option>
           <option value="compras.gov.br">Compras.gov.br</option>
         </select>
-        <button className="rounded-lg bg-[#102B4E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#173b65]">
-          Buscar
+        <button disabled={submitting} className="rounded-lg bg-[#102B4E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#173b65] disabled:opacity-60">
+          {submitting ? "Validando…" : "Buscar"}
         </button>
       </form>
       <div className="mt-3 flex flex-wrap items-center gap-2">

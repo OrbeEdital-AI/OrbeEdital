@@ -1,3 +1,4 @@
+import { CSRF_REJECTION_HEADER, CSRF_REJECTION_VALUE, csrfRejectionEnvelope } from "@shared/csrf-transport";
 import "dotenv/config";
 import express from "express";
 import { parse as parseCookieHeader } from "cookie";
@@ -128,11 +129,7 @@ async function startServer() {
     const csrfCookie = cookies[CSRF_COOKIE_NAME];
     const csrfHeader = req.get("x-csrf-token");
     if (!constantTimeStringEqual(csrfCookie, csrfHeader)) {
-      res.status(403).json({
-        error: {
-          message: "Validação de segurança expirada. Recarregue a página.",
-        },
-      });
+      res.set(CSRF_REJECTION_HEADER, CSRF_REJECTION_VALUE).status(403).json(csrfRejectionEnvelope);
       return;
     }
     next();

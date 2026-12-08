@@ -1,3 +1,4 @@
+import { CSRF_REJECTION_HEADER, CSRF_REJECTION_VALUE, csrfRejectionEnvelope } from "@shared/csrf-transport";
 import express from "express";
 import { parse as parseCookieHeader } from "cookie";
 import * as cookieModule from "cookie";
@@ -118,7 +119,7 @@ app.use("/api/trpc", (req: any, res: any, next: any) => {
   if (req.method !== "POST") return next();
   const cookies = parseCookieHeader(req.headers.cookie ?? "");
   if (!constantTimeStringEqual(cookies[CSRF_COOKIE_NAME], req.get("x-csrf-token"))) {
-    res.status(403).json({ error: { message: "Validação de segurança expirada. Recarregue a página." } });
+    res.set(CSRF_REJECTION_HEADER, CSRF_REJECTION_VALUE).status(403).json(csrfRejectionEnvelope);
     return;
   }
   next();

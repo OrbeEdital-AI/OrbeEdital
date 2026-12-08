@@ -1,4 +1,5 @@
 import { trpc } from "@/lib/trpc";
+import { createCsrfFetch } from "@/lib/csrfFetch";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink } from "@trpc/client";
 import { createRoot } from "react-dom/client";
@@ -15,28 +16,20 @@ function readCsrfCookie(): string | undefined {
   return pair?.slice(prefix.length);
 }
 
+const csrf = createCsrfFetch((input, init) => globalThis.fetch(input, init), readCsrfCookie);
+
 const trpcClient = trpc.createClient({
   links: [
     httpBatchLink({
       url: "/api/trpc",
       transformer: superjson,
-      headers() {
-        const token = readCsrfCookie();
-        return token ? { "x-csrf-token": token } : {};
-      },
-      fetch(input, init) {
-        return globalThis.fetch(input, { ...(init ?? {}), credentials: "include" });
-      },
+      fetch: csrf.fetch,
     }),
   ],
 });
 
 async function bootstrap() {
-  try {
-    await fetch("/api/auth/csrf", { credentials: "include", cache: "no-store" });
-  } catch {
-    // The application still renders a useful connection error state.
-  }
+  await csrf.refresh();
   createRoot(document.getElementById("root")!).render(
     <trpc.Provider client={trpcClient} queryClient={queryClient}>
       <QueryClientProvider client={queryClient}>
