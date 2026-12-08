@@ -49,9 +49,9 @@ export async function verifyRadarPncp(notice: RadarNotice, request: typeof fetch
   } catch { return null; }
 }
 
-export type RadarClassification = "published_deadline"|"expired_deadline"|"possible_duplicate"|"needs_evidence"|"changed_notice"|"manual_verified"|"rejected";
+export type RadarClassification = "published_to_catalog"|"already_in_catalog"|"published_deadline"|"expired_deadline"|"possible_duplicate"|"needs_evidence"|"changed_notice"|"manual_verified"|"rejected";
 const rec = (value:unknown): Record<string,unknown> => value && typeof value==="object" && !Array.isArray(value) ? value as Record<string,unknown> : {};
-export function classifyRadarRecord(payload:unknown, reviewStatus:string, now:Date, manualDeadline:Date|null) {
+export function classifyRadarRecord(payload:unknown, reviewStatus:string, now:Date, manualDeadline:Date|null, catalogOpportunityId:string|null = null) {
   const p=rec(payload);
   const verification=rec(p.officialVerification);
   const officialTime=typeof verification.checkedAt==="string" ? Date.parse(verification.checkedAt) : NaN;
@@ -67,6 +67,11 @@ export function classifyRadarRecord(payload:unknown, reviewStatus:string, now:Da
     automaticStatus,automaticReason,publishedDeadline,officialStatus:officialUrl?officialStatus:undefined,officialUrl,
     officialCheckedAt:officialUrl?new Date(officialTime).toISOString():null,
   });
+  const publication=rec(p.radarPublication);
+  if(catalogOpportunityId && publication.opportunityId===catalogOpportunityId) {
+    if(publication.status==="published") return result("published_to_catalog","Publicado pelo OrbeRadar em Oportunidades.");
+    if(publication.status==="already_present") return result("already_in_catalog","Já constava em Oportunidades; o Radar não criou outro registro.");
+  }
   if(reviewStatus==="rejected") return {...result("rejected","Candidato descartado na revisão."),officialStatus:undefined,officialUrl:null,officialCheckedAt:null};
   if(reviewStatus==="verified" && manualDeadline && manualDeadline>now) return result("manual_verified","Prazo confirmado em revisão manual.",manualDeadline.toISOString());
   if(reviewStatus==="verified" && manualDeadline && manualDeadline<=now) return result("expired_deadline","O prazo que havia sido registrado em revisão manual já passou.",manualDeadline.toISOString());

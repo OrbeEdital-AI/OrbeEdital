@@ -565,6 +565,8 @@ function RadarPilotPage() {
  const [candidatePageSize, setCandidatePageSize] = useState(10);
  const sourceNames: Record<string, string> = { "amm-mt": "AMM-MT", "amm-mg": "AMM-MG" };
  const statuses = {
+   published_to_catalog: { label: "Publicado", badge: "bg-emerald-100 text-emerald-900" },
+   already_in_catalog: { label: "Já estava no catálogo", badge: "bg-slate-100 text-slate-800" },
    published_deadline: { label: "Prazo publicado", badge: "bg-cyan-50 text-cyan-900" },
    expired_deadline: { label: "Prazo publicado vencido", badge: "bg-slate-100 text-slate-700" },
    possible_duplicate: { label: "Possível duplicata", badge: "bg-violet-50 text-violet-900" },
@@ -634,6 +636,7 @@ function RadarPilotPage() {
    {totals && <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
      {[
        ["Candidatos", totals.candidates],
+       ["Publicados pelo Radar", totals.publishedToCatalog ?? 0],
        ["Prazo publicado", totals.publishedDeadline],
        ["Prazos vencidos", totals.expiredDeadline],
        ["Possíveis duplicatas", totals.possibleDuplicate],
@@ -669,12 +672,10 @@ function RadarPilotPage() {
              <span className={"rounded-full px-2 py-1 text-xs font-semibold " + status.badge}>{status.label}</span>
            </div>
            <h3 className="mt-2 break-words font-semibold text-[#102B4E]">{c.payload?.object ?? c.payload?.title ?? c.publication_id}</h3>
-           {c.payload?.radarPublication?.status === "published" || c.payload?.radarPublication?.status === "already_present"
-             ? <p className="mt-2 text-sm font-semibold text-emerald-800">
-                 {c.payload.radarPublication.status==="published" ? "Publicado pelo OrbeRadar" : "Já consta no catálogo"}
-                 {c.payload.radarPublication.opportunityId && <a className="ml-2 underline" href={`/app/opportunities/${c.payload.radarPublication.opportunityId}`}>Ver oportunidade</a>}
-               </p>
-             : <p className="mt-2 text-sm text-slate-700">{c.automaticReason}</p>}
+           <p className="mt-2 text-sm text-slate-700">
+             {c.automaticReason}
+             {c.catalogOpportunityId && <a className="ml-2 font-semibold text-emerald-800 underline" href={`/app/opportunities/${c.catalogOpportunityId}`}>Ver oportunidade</a>}
+           </p>
            {c.officialStatus && <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800">
              <strong>{c.officialStatus === "open" ? "Recebimento aberto na consulta oficial" : "Recebimento não estava aberto na consulta oficial"}</strong>
              {c.officialCheckedAt && <span> · {time(c.officialCheckedAt)}</span>}
@@ -685,7 +686,7 @@ function RadarPilotPage() {
              <a href={c.source_url} target="_blank" rel="noopener noreferrer" className="font-semibold text-cyan-800 underline">Abrir publicação oficial<span className="sr-only"> do aviso {c.publication_id}</span></a>
              <span className="text-slate-500">Última triagem: {time(c.checkedAt)}</span>
            </div>
-           {c.review_status !== "verified" && <details className="mt-3 border-t border-slate-100 pt-3">
+           {!c.catalogOpportunityId && c.review_status !== "verified" && <details className="mt-3 border-t border-slate-100 pt-3">
              <summary className="cursor-pointer text-xs font-semibold text-slate-600">Revisão manual (opcional)</summary>
              <div className="mt-3 space-y-2">
                {c.review_status==="pending" && verification!==c.id && <button type="button" className={updateButton} onClick={()=>{setVerification(c.id);setDeadline("");setEvidence("");verify.reset();}}>Validar por exceção</button>}

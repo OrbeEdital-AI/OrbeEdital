@@ -59,3 +59,15 @@ describe("official cross-check",()=>{
     expect((await verifyRadarPncp(reference,mockRequest({...payload,situacaoCompraNome:"Suspensa"}),now))?.status).toBe("not_open");
   });
 });
+
+it("distingue publicação efetiva no catálogo de mera descoberta ou duplicata",()=>{
+  const now=new Date("2026-12-08T16:00:00Z");
+  const opportunityId="281ed55e-da35-4409-9e9b-f87df6f9c36e";
+  const payload={matches:[{}],radarPublication:{status:"published",opportunityId}};
+  expect(classifyRadarRecord(payload,"pending",now,null,opportunityId).automaticStatus).toBe("published_to_catalog");
+  expect(classifyRadarRecord(payload,"pending",now,null).automaticStatus).toBe("possible_duplicate");
+  expect(classifyRadarRecord(payload,"pending",now,null,"a-different-id").automaticStatus).toBe("possible_duplicate");
+  const existing={...payload,radarPublication:{status:"already_present",opportunityId}};
+  expect(classifyRadarRecord(existing,"pending",now,null,opportunityId).automaticStatus).toBe("already_in_catalog");
+  expect(classifyRadarRecord({radarPublication:{status:"unconfirmed",opportunityId}},"pending",now,null,opportunityId).automaticStatus).toBe("needs_evidence");
+});
