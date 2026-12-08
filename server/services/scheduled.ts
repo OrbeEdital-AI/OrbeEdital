@@ -152,11 +152,7 @@ export async function handleScheduledSync(req: Request) {
 
   if (taskUid === "supabase-cron:all-sources") {
     const runs: Array<Record<string, unknown>> = [];
-    // Explicit opt-in; keep the existing source schedule unaffected by default.
-    if (process.env.ORBERADAR_AUTOCOLLECT === "true") {
-      try { runs.push({ source: "amm-mt", ...await runRadarAutomatic() }); }
-      catch { runs.push({ source: "amm-mt", status: "failed" }); }
-    }
+    const mainStarted = performance.now();
     if (process.env.ORBERADAR_AMM_MG_DISCOVERY === "true") {
       try { runs.push({ source: "amm-mg", ...await runRadarAutomatic("amm-mg") }); }
       catch (error) { runs.push({ source: "amm-mg", status: "failed", error: error instanceof Error ? error.message.slice(0, 180) : "Unknown error" }); }
@@ -183,7 +179,18 @@ export async function handleScheduledSync(req: Request) {
         }).catch(() => undefined);
       }
     }
-    const itemIndex = await indexPncpItems(160).catch(error => ({ scanned: 0, indexed: 0, failures: 1, error: error instanceof Error ? error.message.slice(0, 150) : "unknown" }));
+    // Preserve the primary sources: AMM-MT is after their audit records, and
+    // uses only spare time while the independent indexing runs.
+    const spareRadarMs = Math.min(42_000, Math.floor(165_000-(performance.now()-mainStarted)));
+    const [itemIndex, radar] = await Promise.all([
+      indexPncpItems(160).catch(error => ({ scanned: 0, indexed: 0, failures: 1, error: error instanceof Error ? error.message.slice(0, 150) : "unknown" })),
+      process.env.ORBERADAR_AUTOCOLLECT === "true"
+        ? (spareRadarMs >= 10_000
+          ? runRadarAutomatic("amm-mt",spareRadarMs).catch(()=>({status:"failed" as const}))
+          : Promise.resolve({status:"deferred" as const, reason:"tempo reservado para as coletas principais"}))
+        : Promise.resolve(null),
+    ]);
+    if(radar) runs.push({source:"amm-mt",...radar});
     runs.push({ source: "pncp-items", ...itemIndex });
     const notificationSummary = await dispatchDeadlineNotifications().catch(() => ({
       scannedEvents: 0, createdReminders: 0, createdSummaries: 0, failed: true,

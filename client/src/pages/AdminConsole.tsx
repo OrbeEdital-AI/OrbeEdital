@@ -17,7 +17,7 @@ import { AdminOrbeAIPage } from "@/pages/OrbeAIPage";
 
 /** Mensagens compreensíveis sem expor detalhes internos da API ao operador. */
 function adminErrorMessage(error: unknown): string {
-  const raw = error instanceof Error ? adminErrorMessage(error) : "";
+  const raw = error instanceof Error ? error.message : "";
   const message = raw.toLowerCase();
   if (/unauthorized|unauthenticated|não autenticado|sessão expirada|jwt expired/.test(message)) return "Sua sessão expirou. Entre novamente para continuar.";
   if (/forbidden|permission|permissão|acesso negado/.test(message)) return "Você não tem permissão para realizar esta operação.";
@@ -558,8 +558,167 @@ function RadarPilotPage() {
  const [source,setSource]=useState<"amm-mt"|"amm-mg">("amm-mt");
  const [ids,setIds]=useState("");
  const [saveReview,setSaveReview]=useState(false);
- return <section className="space-y-4 rounded-xl border bg-white p-5">
- <h2 className="text-lg font-bold">OrbeRadar · Extração experimental</h2>
+
+ const [candidateSource, setCandidateSource] = useState("all");
+ const [candidateStatus, setCandidateStatus] = useState("all");
+ const [candidatePage, setCandidatePage] = useState(1);
+ const [candidatePageSize, setCandidatePageSize] = useState(10);
+ const sourceNames: Record<string, string> = { "amm-mt": "AMM-MT", "amm-mg": "AMM-MG" };
+ const statuses = {
+   published_deadline: { label: "Prazo publicado", badge: "bg-cyan-50 text-cyan-900" },
+   expired_deadline: { label: "Prazo publicado vencido", badge: "bg-slate-100 text-slate-700" },
+   possible_duplicate: { label: "Possível duplicata", badge: "bg-violet-50 text-violet-900" },
+   needs_evidence: { label: "Sem confirmação", badge: "bg-amber-50 text-amber-900" },
+   changed_notice: { label: "Alteração ou suspensão", badge: "bg-amber-50 text-amber-900" },
+   manual_verified: { label: "Validado manualmente", badge: "bg-emerald-50 text-emerald-800" },
+   rejected: { label: "Descartado", badge: "bg-slate-100 text-slate-700" },
+ };
+ const time = (value: Date | string | null | undefined) => {
+   if (!value) return "Não informado";
+   const date = new Date(value);
+   return Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat("pt-BR", {
+     dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo",
+   }).format(date) : "Não informado";
+ };
+ const operation = (status: string | null) => {
+   if (status === "completed") return { label: "Concluída", badge: "bg-emerald-50 text-emerald-800" };
+   if (status === "partial") return { label: "Parcial", badge: "bg-amber-50 text-amber-900" };
+   if (status === "failed") return { label: "Falhou", badge: "bg-rose-50 text-rose-800" };
+   return { label: status === "running" ? "Em andamento" : "Sem execução registrada", badge: "bg-slate-100 text-slate-700" };
+ };
+ const overview = review.data?.overview;
+ const totals = overview?.totals;
+ const sourceOptions = Array.from(new Set([...(overview?.sources ?? []).map(item => item.source), ...(review.data?.candidates ?? []).map(item => item.source)]));
+ const candidateRows = (review.data?.candidates ?? []).filter(item => (candidateSource === "all" || item.source === candidateSource) && (candidateStatus === "all" || item.automaticStatus === candidateStatus));
+ const visiblePage = Math.min(candidatePage, Math.max(1, Math.ceil(candidateRows.length / candidatePageSize)));
+ const visibleRows = candidateRows.slice((visiblePage - 1) * candidatePageSize, visiblePage * candidatePageSize);
+ const updateButton = "inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-[#102B4E] hover:bg-slate-50 disabled:opacity-50";
+ const selectStyle = "block w-full min-w-0 rounded-lg border border-slate-200 bg-white p-2.5 text-sm font-normal text-slate-900";
+ return <div className="space-y-5">
+ <section aria-labelledby="radar-operation" className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+   <div className="flex flex-wrap items-start justify-between gap-3">
+     <div className="min-w-0">
+       <p className="text-xs font-bold uppercase tracking-wider text-cyan-800">Operação de dados</p>
+       <h2 id="radar-operation" className="mt-1 text-xl font-bold text-[#102B4E]">Coleta e triagem do OrbeRadar</h2>
+       <p className="mt-1 max-w-3xl text-sm text-slate-600">Aqui aparecem os resultados registrados e o motivo da classificação de cada candidato. A triagem é privada: não publica oportunidades no portal do cliente.</p>
+     </div>
+     <button type="button" className={updateButton} onClick={()=>void review.refetch()} disabled={review.isFetching}><RefreshCw size={15} aria-hidden="true"/>Atualizar painel</button>
+   </div>
+   {review.isLoading && <p role="status" className="mt-4 text-sm text-slate-600">Carregando resultados do OrbeRadar…</p>}
+   {review.error && <p role="alert" className="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-900">{adminErrorMessage(review.error)}</p>}
+   {overview && <div className="mt-5 grid gap-3 md:grid-cols-2">
+     {overview.sources.map(item => {
+       const state = operation(item.lastStatus);
+       return <article key={item.source} className="min-w-0 rounded-lg border border-slate-200 p-4">
+         <div className="flex flex-wrap items-center justify-between gap-2">
+           <h3 className="font-bold text-[#102B4E]">{sourceNames[item.source] ?? item.source}</h3>
+           <span className={"rounded-full px-2 py-1 text-xs font-semibold " + state.badge}>{state.label}</span>
+         </div>
+         <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+           <div><dt className="text-xs text-slate-500">Última extração registrada</dt><dd className="mt-0.5 font-semibold text-slate-800">{time(item.lastRunAt)}</dd></div>
+           <div><dt className="text-xs text-slate-500">Vistos pela primeira vez · 7 dias</dt><dd className="mt-0.5 font-semibold text-slate-800">{item.newCandidates7d}</dd></div>
+           <div><dt className="text-xs text-slate-500">Candidatos na última extração</dt><dd className="mt-0.5 font-semibold text-slate-800">{item.lastRunAt ? item.lastCandidateCount : "—"}</dd></div>
+           <div><dt className="text-xs text-slate-500">Falhas na última extração</dt><dd className="mt-0.5 font-semibold text-slate-800">{item.completionErrors ?? "—"}</dd></div>
+         </dl>
+       </article>;
+     })}
+   </div>}
+   <p className="mt-4 text-xs text-slate-600">SECC Sergipe e TCE-PE nesta aba são diagnósticos, não fontes da fila. Horários no fuso de Brasília.</p>
+ </section>
+ <section aria-labelledby="radar-candidates" className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+   <h2 id="radar-candidates" className="text-xl font-bold text-[#102B4E]">Candidatos classificados</h2>
+   <p className="mt-1 text-sm text-slate-600"><strong>Prazo publicado</strong> indica uma data localizada no aviso oficial. Não confirma que o recebimento continua aberto, nem que a oportunidade é inédita.</p>
+   {totals && <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+     {[
+       ["Candidatos", totals.candidates],
+       ["Prazo publicado", totals.publishedDeadline],
+       ["Prazos vencidos", totals.expiredDeadline],
+       ["Possíveis duplicatas", totals.possibleDuplicate],
+       ["Sem confirmação", totals.needsEvidence],
+       ["Alteração ou suspensão", totals.changedNotice],
+     ].map(([label, value]) => <div key={label} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+       <p className="text-xs font-medium text-slate-600">{label}</p>
+       <p className="mt-1 text-lg font-bold text-[#102B4E]">{value}</p>
+     </div>)}
+   </div>}
+   {review.data && <>
+     <div className="mt-5 grid gap-3 sm:grid-cols-2">
+       <label className="block space-y-1 text-xs font-semibold text-slate-700">Fonte
+         <select className={selectStyle} value={candidateSource} onChange={e=>{setCandidateSource(e.target.value);setCandidatePage(1);}}>
+           <option value="all">Todas as fontes</option>{sourceOptions.map(source=><option key={source} value={source}>{sourceNames[source] ?? source}</option>)}
+         </select>
+       </label>
+       <label className="block space-y-1 text-xs font-semibold text-slate-700">Classificação
+         <select className={selectStyle} value={candidateStatus} onChange={e=>{setCandidateStatus(e.target.value);setCandidatePage(1);}}>
+           <option value="all">Todas as classificações</option>{Object.entries(statuses).map(([value, status])=><option key={value} value={value}>{status.label}</option>)}
+         </select>
+       </label>
+     </div>
+     <p className="mt-3 text-xs text-slate-500" role="status">{candidateRows.length} na lista filtrada · até os 300 candidatos vistos mais recentemente</p>
+     {change.error && <p role="alert" className="mt-2 text-sm text-rose-800">{adminErrorMessage(change.error)}</p>}
+     <div className="mt-3 space-y-3">
+       {candidateRows.length === 0 && <p className="rounded-lg border border-dashed border-slate-200 p-5 text-sm text-slate-600">{review.data.candidates.length ? "Nenhum candidato corresponde a estes filtros." : "Nenhum candidato registrado nas extrações."}</p>}
+       {visibleRows.map(c => {
+         const status = statuses[c.automaticStatus] ?? statuses.needs_evidence;
+         return <article key={c.id} className="min-w-0 rounded-lg border border-slate-200 p-4">
+           <div className="flex flex-wrap items-center justify-between gap-2">
+             <p className="text-xs font-semibold text-slate-600">{sourceNames[c.source] ?? c.source} · Aviso {c.publication_id}</p>
+             <span className={"rounded-full px-2 py-1 text-xs font-semibold " + status.badge}>{status.label}</span>
+           </div>
+           <h3 className="mt-2 break-words font-semibold text-[#102B4E]">{c.payload?.object ?? c.payload?.title ?? c.publication_id}</h3>
+           <p className="mt-2 text-sm text-slate-700">{c.automaticReason}</p>
+           {c.officialStatus && <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800">
+             <strong>{c.officialStatus === "open" ? "Recebimento aberto na consulta oficial" : "Recebimento não estava aberto na consulta oficial"}</strong>
+             {c.officialCheckedAt && <span> · {time(c.officialCheckedAt)}</span>}
+             {c.officialUrl && <a href={c.officialUrl} target="_blank" rel="noopener noreferrer" className="ml-2 font-semibold text-cyan-800 underline">Ver fonte conferida</a>}
+           </div>}
+           {c.publishedDeadline && <p className="mt-1 text-sm text-slate-800"><strong>Prazo no aviso:</strong> {time(c.publishedDeadline)}</p>}
+           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+             <a href={c.source_url} target="_blank" rel="noopener noreferrer" className="font-semibold text-cyan-800 underline">Abrir publicação oficial<span className="sr-only"> do aviso {c.publication_id}</span></a>
+             <span className="text-slate-500">Última triagem: {time(c.checkedAt)}</span>
+           </div>
+           {c.review_status !== "verified" && <details className="mt-3 border-t border-slate-100 pt-3">
+             <summary className="cursor-pointer text-xs font-semibold text-slate-600">Revisão manual (opcional)</summary>
+             <div className="mt-3 space-y-2">
+               {c.review_status==="pending" && verification!==c.id && <button type="button" className={updateButton} onClick={()=>{setVerification(c.id);setDeadline("");setEvidence("");verify.reset();}}>Validar por exceção</button>}
+               {verification===c.id && <>
+                 <label className="block text-xs font-semibold text-slate-700">Prazo confirmado (Brasília)<input className={selectStyle} type="datetime-local" value={deadline} onChange={e=>setDeadline(e.target.value)}/></label>
+                 <label className="block text-xs font-semibold text-slate-700">Evidência oficial<textarea className={selectStyle} placeholder="Prazo, situação e conferência de duplicidade" value={evidence} onChange={e=>setEvidence(e.target.value)} maxLength={2000}/></label>
+                 <div className="flex flex-wrap gap-2">
+                   <button type="button" className={updateButton} disabled={verify.isPending||!deadline||evidence.trim().length<15} onClick={()=>{
+                     const date = new Date(deadline + ":00-03:00");
+                     if (Number.isFinite(date.getTime())) verify.mutate({id:c.id,deadline:date.toISOString(),evidence});
+                   }}>Confirmar validação sem publicar</button>
+                   <button type="button" className={updateButton} onClick={()=>setVerification(null)}>Cancelar</button>
+                 </div>
+                 {verify.error && <p role="alert" className="text-sm text-rose-800">{adminErrorMessage(verify.error)}</p>}
+               </>}
+               <button type="button" className={updateButton} disabled={change.isPending} onClick={()=>change.mutate({id:c.id,status:c.review_status==="rejected"?"pending":"rejected"})}>{c.review_status==="rejected"?"Recolocar na revisão":"Descartar"}</button>
+             </div>
+           </details>}
+         </article>;
+       })}
+     </div>
+     <AdminPagination total={candidateRows.length} page={visiblePage} pageSize={candidatePageSize} onPageChange={setCandidatePage} onPageSizeChange={size=>{setCandidatePageSize(size);setCandidatePage(1);}}/>
+   </>}
+ </section>
+ <details className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+   <summary className="cursor-pointer font-bold text-[#102B4E]">Histórico de extrações</summary>
+   <div className="mt-4 space-y-2">
+     {(review.data?.runs ?? []).map(r=>{
+       const state=operation(r.status);
+       const failures = Array.isArray(r.failures) ? r.failures.filter((item): item is string => typeof item === "string") : [];
+       return <article key={r.id} className="rounded-lg bg-slate-50 p-3 text-sm">
+         <p className="flex flex-wrap items-center gap-2"><strong>{sourceNames[r.source] ?? r.source}</strong><span>{time(r.started_at)}</span><span className={"rounded-full px-2 py-1 text-xs font-semibold " + state.badge}>{state.label}</span><span>{r.candidate_count} candidatos</span></p>
+         {failures.length>0 && <ul className="mt-2 list-inside list-disc text-xs text-rose-800">{failures.map((reason,index)=><li key={index}>{reason}</li>)}</ul>}
+       </article>;
+     })}
+     {review.data?.runs.length===0 && <p className="text-sm text-slate-600">Nenhuma extração registrada.</p>}
+   </div>
+ </details>
+ <details className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+ <summary className="cursor-pointer font-bold text-[#102B4E]">Diagnósticos e testes manuais</summary>
+ <div className="mt-4 space-y-4">
  <div className="space-y-3 rounded-xl border border-emerald-200 p-4">
   <h3 className="font-semibold">Sergipe · Portal de Transparência (teste experimental)</h3>
   <p className="text-sm text-slate-600">Consulta diagnóstica à API pública de licitações de Sergipe. Somente superadministrador; não importa, salva nem publica dados para clientes.</p>
@@ -607,6 +766,7 @@ function RadarPilotPage() {
  <p className="text-sm text-slate-500">Todos aguardam revisão. Comparação preliminar com a base estadual correspondente; ausência de coincidência não garante registro inédito.</p>
  {run.data.notices.map(n=><article key={n.publicationId} className="rounded-lg border p-4"><h3 className="font-semibold">{n.object ?? n.title}</h3><p>{n.modality ?? "Licitação"}: {n.procurementNumber ?? "Não identificado"} · Processo: {n.processNumber ?? "Não identificado"}</p><p>{n.deadlineEvidence ?? "Prazo de propostas não identificado"}</p><p className="text-sm text-slate-600">Sessão: {n.sessionEvidence ?? "Não identificada"}</p><p className="text-amber-700 text-sm">Vigência não confirmada — não publicar sem validação.</p>{n.reviewReasons.map(reason=><p key={reason} className="text-sm text-slate-500">{reason}</p>)}<p className="font-semibold">{n.matches.length ? "Possível duplicidade" : "Sem coincidência encontrada"}</p>{n.matches.map(m=><p key={m.id} className="text-sm text-slate-600">{m.reason} — {m.title}</p>)}<a className="text-cyan-700 underline" href={n.url} target="_blank" rel="noreferrer">Publicação oficial</a></article>)}
  {run.data.failures.map((f,i)=><p key={i} className="text-red-700">{f}</p>)}</div>}
- <div className="space-y-3 border-t pt-4"><h2 className="text-lg font-bold">Central de revisão</h2><button className="rounded border px-3 py-2" onClick={()=>void review.refetch()} disabled={review.isFetching}>Atualizar histórico</button>{review.error && <p role="alert">{adminErrorMessage(review.error)}</p>}{change.error && <p role="alert">{adminErrorMessage(change.error)}</p>}<h3 className="font-semibold">Últimas extrações</h3>{review.data?.runs.map(r=><p key={r.id}>{r.source} · {new Date(r.started_at).toLocaleString("pt-BR")} · {r.status} · {r.candidate_count} candidatos</p>)}<h3 className="font-semibold">Candidatos armazenados</h3>{review.data?.candidates.length===0 && <p>Nenhum candidato armazenado.</p>}{review.data?.candidates.map(c=><article key={c.id} className="rounded border p-3 space-y-2"><p className="font-semibold">{c.payload?.object ?? c.payload?.title ?? c.publication_id}</p><p>{c.source} · {c.review_status==="rejected"?"Descartado":c.review_status==="verified"?"Verificado":"Aguardando revisão"}</p><p>{c.payload?.deadlineEvidence ?? "Prazo não identificado"}</p><a href={c.source_url} target="_blank" rel="noreferrer" className="underline">Publicação oficial</a>{c.review_status==="pending" && <button className="ml-3 rounded border px-3 py-1" onClick={()=>{setVerification(c.id);setDeadline("");setEvidence("");verify.reset();}}>Validar</button>}{verification===c.id && <div className="space-y-2"><label className="block">Prazo confirmado (horário de Brasília)<input className="block rounded border p-2" type="datetime-local" value={deadline} onChange={e=>setDeadline(e.target.value)}/></label><textarea className="block w-full rounded border p-2" placeholder="Evidência na fonte oficial, prazo e conferência de duplicidade" value={evidence} onChange={e=>setEvidence(e.target.value)} maxLength={2000}/><button className="rounded border px-3 py-1" disabled={verify.isPending||!deadline||evidence.trim().length<15} onClick={()=>verify.mutate({id:c.id,deadline:new Date(deadline+":00-03:00").toISOString(),evidence})}>Confirmar validação sem publicar</button><button className="ml-2" onClick={()=>setVerification(null)}>Cancelar</button>{verify.error && <p role="alert">{adminErrorMessage(verify.error)}</p>}</div>}{c.review_status!=="verified" && <button className="ml-3 rounded border px-3 py-1" disabled={change.isPending} onClick={()=>change.mutate({id:c.id,status:c.review_status==="rejected"?"pending":"rejected"})}>{c.review_status==="rejected"?"Reabrir revisão":"Descartar"}</button>}</article>)}</div>
- </section>;
+ </div>
+ </details>
+ </div>;
 }

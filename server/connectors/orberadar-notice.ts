@@ -1,5 +1,6 @@
+import { findPublishedProposalDeadline } from "./orberadar-deadline";
 import type { RadarCandidate } from "./orberadar";
-export type RadarNotice = RadarCandidate & { object: string | null; modality: string | null; procurementNumber: string | null; processNumber: string | null; sessionEvidence: string | null; deadlineEvidence: string | null; reviewReasons: string[] };
+export type RadarNotice = RadarCandidate & { object: string | null; modality: string | null; procurementNumber: string | null; processNumber: string | null; sessionEvidence: string | null; deadlineEvidence: string | null; publishedProposalDeadline?: string | null; pncpControl?: string | null; reviewReasons: string[] };
 export function parseRadarNotice(candidate: RadarCandidate, plainText: string): RadarNotice {
  const text = plainText.normalize("NFKC").replace(/\s+/g," ").trim();
  const field = (pattern: RegExp) => pattern.exec(text)?.[1]?.trim() || null;
@@ -9,10 +10,11 @@ export function parseRadarNotice(candidate: RadarCandidate, plainText: string): 
  const processNumber = field(/\bprocesso(?:\s+(?:administrativo|licitat[óo]rio|de licita[çc][ãa]o)){0,2}\s*[:–-]?\s*(?:n[º°o.]*\s*)?(\d+\s*\/\s*20\d{2})/iu);
  const sessionEvidence = field(/((?:data de abertura|data de realiza[çc][ãa]o|sess[ãa]o p[uú]blica|in[ií]cio da sess[ãa]o|data da sess[ãa]o|abertura da disputa|abertura das propostas)\s*[:–-]?\s*.{1,100})/iu);
  const deadlineEvidence = field(/((?:(?:encerramento|prazo final|limite|t[eé]rmino|fim)\s+(?:do recebimento|para recebimento|para envio|de envio|de recebimento)\s+(?:das |de )?propostas|(?:recebimento|envio|entrega|acolhimento)\s+(?:das |de )?propostas\s*(?:at[eé]|se encerra|final)|(?:data|hor[aá]rio)\s+limite\s+(?:para\s+)?(?:recebimento|envio)\s+(?:das |de )?propostas)\s*[:–-]?\s*.{1,120})/iu);
- const explicitDeadline = deadlineEvidence ?? field(/((?:recebimento|envio|entrega|acolhimento)\s+(?:de|das)\s+propostas\s*[:–-]\s*[^.;]{0,100}?\bat[ée]\s+[^.;]{1,80})/iu);
+ const publishedDeadline = findPublishedProposalDeadline(text);
+ const explicitDeadline = publishedDeadline?.evidence ?? deadlineEvidence ?? field(/((?:recebimento|envio|entrega|acolhimento)\s+(?:de|das)\s+propostas\s*[:–-]\s*[^.;]{0,100}?\bat[ée]\s+[^.;]{1,80})/iu);
  const reviewReasons = ["confirmar situação e prazo na origem","confirmar autorização de coleta e reutilização"];
  if (!object) reviewReasons.push("objeto não identificado");
  if (numbers.length !== 1) reviewReasons.push("identificador ausente ou conflitante");
  if (!explicitDeadline) reviewReasons.push("prazo de propostas não identificado");
- return {...candidate, object, modality: numbers.length===1 ? matches[0][1] : null, procurementNumber:numbers.length===1?numbers[0]:null, processNumber, sessionEvidence, deadlineEvidence:explicitDeadline, reviewReasons};
+ return {...candidate, object, modality: numbers.length===1 ? matches[0][1] : null, procurementNumber:numbers.length===1?numbers[0]:null, processNumber, sessionEvidence, deadlineEvidence:explicitDeadline, publishedProposalDeadline:publishedDeadline?.deadline??null, reviewReasons};
 }

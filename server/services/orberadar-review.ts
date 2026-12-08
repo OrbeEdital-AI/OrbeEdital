@@ -1,9 +1,46 @@
+import { classifyRadarRecord, type RadarClassification } from "./orberadar-official";
 import { getPool } from "../db";
+type Run = {id:string;source:string;started_at:Date;finished_at:Date|null;status:string;candidate_count:number;failures:unknown};
+type Payload = {object?:string;title?:string;deadlineEvidence?:string;sessionEvidence?:string;comparison?:string};
+type Candidate = {id:string;source:string;publication_id:string;source_url:string;first_seen_at:Date;last_seen_at:Date;review_status:string;
+  payload:Payload|null;checked_at:Date|null;manual_deadline:Date|null};
+
 export async function listRadarReview() {
  const pool=getPool();
- const runs=await pool.query<{id:string;source:string;started_at:Date;status:string;candidate_count:number}>("select id,source,started_at,finished_at,status,candidate_count,failures from orberadar_private.runs order by started_at desc limit 30");
- const candidates=await pool.query<{id:string;source:string;publication_id:string;source_url:string;review_status:string;payload:{object?:string;title?:string;deadlineEvidence?:string;sessionEvidence?:string;comparison?:string}|null}>(`select c.id,c.source,c.publication_id,c.source_url,c.first_seen_at,c.last_seen_at,c.review_status,o.payload from orberadar_private.candidates c left join lateral (select payload from orberadar_private.observations where candidate_id=c.id order by extracted_at desc limit 1) o on true order by c.last_seen_at desc limit 100`);
- return {runs:runs.rows,candidates:candidates.rows};
+ const [runs,candidates,sources]=await Promise.all([
+   pool.query<Run>("select id,source,started_at,finished_at,status,candidate_count,failures from orberadar_private.runs order by started_at desc limit 30"),
+   pool.query<Candidate>(`select c.id,c.source,c.publication_id,c.source_url,c.first_seen_at,c.last_seen_at,c.review_status,
+      o.payload,o.extracted_at as checked_at,v.deadline as manual_deadline
+      from orberadar_private.candidates c
+      left join lateral (select payload,extracted_at from orberadar_private.observations where candidate_id=c.id order by extracted_at desc limit 1) o on true
+      left join lateral (select deadline from orberadar_private.review_events where candidate_id=c.id order by created_at desc limit 1) v on true
+      order by c.last_seen_at desc limit 300`),
+   pool.query<{source:string;started_at:Date|null;status:string|null;candidate_count:number;errors:number|null;new_candidates_7d:number}>(`
+      select s.source,r.started_at,r.status,coalesce(r.candidate_count,0) as candidate_count,
+        case when jsonb_typeof(r.failures)='array' then jsonb_array_length(r.failures) end as errors,
+        (select count(*)::int from orberadar_private.candidates c where c.source=s.source and c.first_seen_at>=now()-interval '7 days') as new_candidates_7d
+      from (values ('amm-mt'),('amm-mg')) s(source)
+      left join lateral (select started_at,status,candidate_count,failures from orberadar_private.runs where source=s.source order by started_at desc limit 1) r on true`),
+ ]);
+ const now = new Date();
+ const classified=candidates.rows.map(({checked_at,manual_deadline,...candidate})=>({
+   ...candidate,checkedAt:checked_at?.toISOString()??null,
+   ...classifyRadarRecord(candidate.payload,candidate.review_status,now,manual_deadline),
+ }));
+ const score: Record<RadarClassification,number> = {published_deadline:0,manual_verified:1,changed_notice:2,possible_duplicate:3,needs_evidence:4,expired_deadline:5,rejected:6};
+ const sorted=classified.sort((a,b)=>
+   Number(b.officialStatus==="open")-Number(a.officialStatus==="open") ||
+   score[a.automaticStatus]-score[b.automaticStatus] ||
+   (a.publishedDeadline&&b.publishedDeadline ? a.publishedDeadline.localeCompare(b.publishedDeadline) : +b.last_seen_at - +a.last_seen_at));
+ const count = (status:RadarClassification) => classified.filter(c=>c.automaticStatus===status).length;
+ return {
+   runs:runs.rows,candidates:sorted,
+   overview:{
+     sources:sources.rows.map(row=>({source:row.source,lastRunAt:row.started_at,lastStatus:row.status,lastCandidateCount:row.candidate_count,newCandidates7d:row.new_candidates_7d,completionErrors:row.errors})),
+     totals:{candidates:classified.length,publishedDeadline:count("published_deadline"),expiredDeadline:count("expired_deadline"),
+       possibleDuplicate:count("possible_duplicate"),needsEvidence:count("needs_evidence"),changedNotice:count("changed_notice"),manualVerified:count("manual_verified")},
+   }
+ };
 }
 
 export async function setRadarReview(id:string,status:"pending"|"rejected") {

@@ -1,3 +1,4 @@
+import { isRadarChangeTitle, noticePncpControl } from "./orberadar-deadline";
 import { buildAmmMtSearch, discoverRadarLinks, type RadarCandidate } from "./orberadar";
 import { parseRadarNotice, type RadarNotice } from "./orberadar-notice";
 
@@ -27,25 +28,44 @@ export function radarPlainText(html: string): string {
   const entities: Record<string,string> = {nbsp:" ",amp:"&",lt:"<",gt:">",quot:'"',apos:"'",ordm:"º",ordf:"ª",ccedil:"ç",atilde:"ã",otilde:"õ",aacute:"á",eacute:"é",iacute:"í",oacute:"ó",uacute:"ú",acirc:"â",ecirc:"ê",ocirc:"ô",agrave:"à"};
   return region.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi," ").replace(/<[^>]*>/g," ").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,(entity,key:string)=>{ if(key.startsWith("#")) { const value=key[1]?.toLowerCase()==="x"?parseInt(key.slice(2),16):Number(key.slice(1)); return value>0&&value<=0x10ffff&&!(value>=0xd800&&value<=0xdfff)?String.fromCodePoint(value):entity; } const decoded=entities[key.toLowerCase()]; return decoded ? (key[0]===key[0].toUpperCase()?decoded.toUpperCase():decoded) : entity; }).replace(/\s+/g," ").trim();
 }
-// Explicit dry run only; no database writes or automatic publication.
-export async function runAmmMtPilot(now = new Date(), request: typeof fetch = fetch): Promise<{ notices: RadarNotice[]; failures: string[] }> {
+/** Public notices only. A bounded historical revisit shares the same 12-request budget. */
+export async function runAmmMtPilot(now = new Date(), request: typeof fetch = fetch, options: {
+  recentRechecks?: RadarCandidate[]; signal?: AbortSignal;
+} = {}): Promise<{ notices: RadarNotice[]; failures: string[] }> {
   const from = new Date(+now - 7 * 86400000);
   const candidates = new Map<string,RadarCandidate>();
   const failures: string[] = [];
-  const pause = () => new Promise<void>(resolve => setTimeout(resolve,1100));
-  for (let page=1; page<=2; page++) {
-    const links = discoverRadarLinks(await fetchRadarHtml(buildAmmMtSearch(from,now,page),request),"amm-mt");
-    await pause();
-    if (!links.length) break;
-    for (const link of links) candidates.set(link.publicationId,link);
-  }
   const notices: RadarNotice[] = [];
-  for (const candidate of [...candidates.values()].slice(0,12)) {
+  const signal = options.signal;
+  const boundedRequest: typeof fetch = (url,init) => request(url,{...init,signal:signal && init?.signal ? AbortSignal.any([signal,init.signal]) : signal ?? init?.signal});
+  const pause = () => import("node:timers/promises").then(t => t.setTimeout(1_100, undefined, {signal}).catch(()=>undefined));
+  for (let page=1;page<=2&&!signal?.aborted;page++) {
     try {
-      const plain = radarPlainText(await fetchRadarHtml(new URL(candidate.url),request));
-      if (/aviso\s+(?:de\s+)?(?:abertura\s+de\s+)?licita|aviso\s+de\s+dispensa/iu.test(plain)) notices.push(parseRadarNotice(candidate,plain));
-    } catch (error) { failures.push(candidate.publicationId + ": " + (error instanceof Error ? error.message : "unknown")); }
-    finally { await pause(); }
+      const links = discoverRadarLinks(await fetchRadarHtml(buildAmmMtSearch(from,now,page),boundedRequest),"amm-mt");
+      if(!links.length) break;
+      for(const link of links) candidates.set(link.publicationId,link);
+    } catch (error) {
+      failures.push(`Busca AMM-MT, página ${page}: ${signal?.aborted ? "limite de tempo da rodada" : error instanceof Error ? error.message : "falha de leitura"}`);
+      break;
+    }
+    await pause();
+  }
+  const recentRechecks = (options.recentRechecks ?? []).filter(item=>!candidates.has(item.publicationId)).slice(0,2);
+  const selected = [...candidates.values()].slice(0,12-recentRechecks.length);
+  // Process the first few fresh publications before revisiting known addresses.
+  selected.splice(Math.min(selected.length,4),0,...recentRechecks);
+  for (const candidate of selected) {
+    if(signal?.aborted) { failures.push("Rodada AMM-MT atingiu o limite de tempo; parte dos avisos não foi relida."); break; }
+    try {
+      const html = await fetchRadarHtml(new URL(candidate.url),boundedRequest);
+      const plain = radarPlainText(html);
+      const isNotice = /aviso\s+(?:de\s+)?(?:abertura\s+de\s+)?licita|aviso\s+de\s+dispensa/iu.test(plain);
+      const isChange = isRadarChangeTitle(candidate.title) && /licita[çc][ãa]o|preg[ãa]o|concorr[êe]ncia|dispensa/iu.test(candidate.title+" "+plain.slice(0,550));
+      if(isNotice || isChange) notices.push({...parseRadarNotice(candidate,plain),pncpControl:noticePncpControl(html,plain)});
+    } catch(error) {
+      failures.push(candidate.publicationId + ": " + (signal?.aborted ? "limite de tempo da rodada" : error instanceof Error ? error.message : "falha de leitura"));
+    }
+    await pause();
   }
   return {notices,failures};
 }
