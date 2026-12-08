@@ -1,3 +1,4 @@
+import { runRadarLicitaSystem } from "./orberadar-licitasystem";
 import { indexPncpItems } from "./pncpItemIndex";
 import { runRadarAutomatic } from "./orberadar-automatic";
 import { jwtVerify } from "jose";
@@ -182,14 +183,18 @@ export async function handleScheduledSync(req: Request) {
     // Preserve the primary sources: AMM-MT is after their audit records, and
     // uses only spare time while the independent indexing runs.
     const spareRadarMs = Math.min(42_000, Math.floor(165_000-(performance.now()-mainStarted)));
-    const [itemIndex, radar] = await Promise.all([
+    const [itemIndex, radar, licitaSystem] = await Promise.all([
       indexPncpItems(160).catch(error => ({ scanned: 0, indexed: 0, failures: 1, error: error instanceof Error ? error.message.slice(0, 150) : "unknown" })),
       process.env.ORBERADAR_AUTOCOLLECT === "true"
         ? (spareRadarMs >= 10_000
           ? runRadarAutomatic("amm-mt",spareRadarMs).catch(()=>({status:"failed" as const}))
           : Promise.resolve({status:"deferred" as const, reason:"tempo reservado para as coletas principais"}))
         : Promise.resolve(null),
+      process.env.ORBERADAR_AUTOCOLLECT === "true" && spareRadarMs >= 16_000
+        ? runRadarLicitaSystem(6500).catch(()=>({status:"failed" as const}))
+        : Promise.resolve(null),
     ]);
+    if(licitaSystem) runs.push({source:"licitasystem",...licitaSystem});
     if(radar) runs.push({source:"amm-mt",...radar});
     runs.push({ source: "pncp-items", ...itemIndex });
     const notificationSummary = await dispatchDeadlineNotifications().catch(() => ({

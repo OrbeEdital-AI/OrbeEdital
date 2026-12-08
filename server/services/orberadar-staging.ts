@@ -1,7 +1,8 @@
+import type { RadarSource } from "../../shared/radarSources";
 import { getPool } from "../db";
 import type { compareRadarNotices } from "./orberadar-compare";
 type Notices = Awaited<ReturnType<typeof compareRadarNotices>>;
-export async function persistRadarRun(source: "amm-mt"|"amm-mg", startedAt: Date, notices: Notices, failures: string[]) {
+export async function persistRadarRun(source: RadarSource, startedAt: Date, notices: Notices, failures: string[]) {
  if(notices.some(n=>n.source!==source)) throw new Error("Mixed radar sources");
  const client=await getPool().connect();
  try {

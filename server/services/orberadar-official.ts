@@ -49,7 +49,7 @@ export async function verifyRadarPncp(notice: RadarNotice, request: typeof fetch
   } catch { return null; }
 }
 
-export type RadarClassification = "published_to_catalog"|"already_in_catalog"|"published_deadline"|"expired_deadline"|"possible_duplicate"|"needs_evidence"|"changed_notice"|"manual_verified"|"rejected";
+export type RadarClassification = "published_to_catalog"|"already_in_catalog"|"published_deadline"|"expired_deadline"|"possible_duplicate"|"needs_evidence"|"changed_notice"|"manual_verified"|"rejected"|"source_closed";
 const rec = (value:unknown): Record<string,unknown> => value && typeof value==="object" && !Array.isArray(value) ? value as Record<string,unknown> : {};
 export function classifyRadarRecord(payload:unknown, reviewStatus:string, now:Date, manualDeadline:Date|null, catalogOpportunityId:string|null = null) {
   const p=rec(payload);
@@ -75,6 +75,9 @@ export function classifyRadarRecord(payload:unknown, reviewStatus:string, now:Da
   if(reviewStatus==="rejected") return {...result("rejected","Candidato descartado na revisão."),officialStatus:undefined,officialUrl:null,officialCheckedAt:null};
   if(reviewStatus==="verified" && manualDeadline && manualDeadline>now) return result("manual_verified","Prazo confirmado em revisão manual.",manualDeadline.toISOString());
   if(reviewStatus==="verified" && manualDeadline && manualDeadline<=now) return result("expired_deadline","O prazo que havia sido registrado em revisão manual já passou.",manualDeadline.toISOString());
+  if(typeof p.sourceStatus==="string" && /^(?:homologad[oa]|adjudicad[oa]|encerrad[oa]|suspens[oa]|revogad[oa]|anulad[oa]|cancelad[oa]|desert[oa]|fracassad[oa])$/iu.test(p.sourceStatus)) {
+    return result("source_closed","O catálogo de origem informa uma situação que não confirma recebimento de propostas.");
+  }
   if(typeof p.title==="string" && isRadarChangeTitle(p.title)) return result("changed_notice","O diário publicou um ato de alteração. A situação de outro registro não é inferida por semelhança.");
   if(Array.isArray(p.matches) && p.matches.length) return result("possible_duplicate","Há correspondências possíveis no catálogo, sem fusão automática.");
   if(!published) return result("needs_evidence","O aviso não traz um prazo de propostas inequívoco. A data da sessão não é usada como prazo.");

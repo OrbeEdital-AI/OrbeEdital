@@ -1,7 +1,8 @@
-export type RadarCandidate = { source: "amm-mt" | "amm-mg"; url: string; title: string; publicationId: string; state: "review" };
+import type { RadarSource } from "../../shared/radarSources";
+export type RadarCandidate = { source: RadarSource; url: string; title: string; publicationId: string; state: "review" };
 const MT = "https://amm.diariomunicipal.org";
 const MG = "https://www.diariomunicipal.com.br";
-export function discoverRadarLinks(html: string, source: RadarCandidate["source"]): RadarCandidate[] {
+export function discoverRadarLinks(html: string, source: "amm-mt"|"amm-mg"): RadarCandidate[] {
   const base = source === "amm-mt" ? MT : MG;
   const pattern = source === "amm-mt" ? /^\/publicacao\/(\d+)\/?$/ : /^\/amm-mg\/materia\/([0-9A-F]{8})\/?$/i;
   const seen = new Map<string, RadarCandidate>();

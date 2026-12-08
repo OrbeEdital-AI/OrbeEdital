@@ -1,7 +1,7 @@
 import { classifyRadarRecord, type RadarClassification } from "./orberadar-official";
 import { getPool } from "../db";
 type Run = {id:string;source:string;started_at:Date;finished_at:Date|null;status:string;candidate_count:number;failures:unknown};
-type Payload = {object?:string;title?:string;deadlineEvidence?:string;sessionEvidence?:string;comparison?:string};
+type Payload = {object?:string;title?:string;deadlineEvidence?:string;sessionEvidence?:string;comparison?:string;sourceStatus?:string;documentUrl?:string|null};
 type Candidate = {id:string;source:string;publication_id:string;source_url:string;first_seen_at:Date;last_seen_at:Date;review_status:string;
   payload:Payload|null;checked_at:Date|null;manual_deadline:Date|null;catalog_opportunity_id:string|null};
 
@@ -25,7 +25,7 @@ export async function listRadarReview() {
       select s.source,r.started_at,r.status,coalesce(r.candidate_count,0) as candidate_count,
         case when jsonb_typeof(r.failures)='array' then jsonb_array_length(r.failures) end as errors,
         (select count(*)::int from orberadar_private.candidates c where c.source=s.source and c.first_seen_at>=now()-interval '7 days') as new_candidates_7d
-      from (values ('amm-mt'),('amm-mg')) s(source)
+      from (values ('amm-mt'),('amm-mg'),('licitasystem-formoso'),('licitasystem-cabeceira-grande'),('licitasystem-convales')) s(source)
       left join lateral (select started_at,status,candidate_count,failures from orberadar_private.runs where source=s.source order by started_at desc limit 1) r on true`),
    pool.query<{checked_at:Date;published:number;checked:number;modality:number}>(
      `select created_at as checked_at, (details->>'published')::int as published,
@@ -38,7 +38,7 @@ export async function listRadarReview() {
    ...candidate,checkedAt:checked_at?.toISOString()??null,catalogOpportunityId:catalog_opportunity_id,
    ...classifyRadarRecord(candidate.payload,candidate.review_status,now,manual_deadline,catalog_opportunity_id),
  }));
- const score: Record<RadarClassification,number> = {published_to_catalog:0,already_in_catalog:1,published_deadline:2,manual_verified:3,changed_notice:4,possible_duplicate:5,needs_evidence:6,expired_deadline:7,rejected:8};
+ const score: Record<RadarClassification,number> = {published_to_catalog:0,already_in_catalog:1,published_deadline:2,manual_verified:3,changed_notice:4,possible_duplicate:5,needs_evidence:6,expired_deadline:7,source_closed:8,rejected:9};
  const sorted=classified.sort((a,b)=>
    Number(b.automaticStatus==="published_to_catalog")-Number(a.automaticStatus==="published_to_catalog") ||
    Number(b.officialStatus==="open")-Number(a.officialStatus==="open") ||

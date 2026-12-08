@@ -1,3 +1,4 @@
+import { licitaSystemSources } from "../../../shared/radarSources";
 import { AdminPagination } from "./portal/common";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
@@ -554,6 +555,7 @@ function RadarPilotPage() {
  const pePilot = trpc.admin.radarTcePePilot.useMutation();
  const sePilot = trpc.admin.radarSergipePilot.useMutation();
  const [peYear,setPeYear]=useState(2026);
+ const licitaSystem = trpc.admin.radarLicitaSystem.useMutation({onSuccess:()=>{void review.refetch();}});
  const mgDiscovery = trpc.admin.radarMgDiscovery.useMutation({onSuccess:()=>{void review.refetch();}});
  const [source,setSource]=useState<"amm-mt"|"amm-mg">("amm-mt");
  const [ids,setIds]=useState("");
@@ -563,7 +565,7 @@ function RadarPilotPage() {
  const [candidateStatus, setCandidateStatus] = useState("all");
  const [candidatePage, setCandidatePage] = useState(1);
  const [candidatePageSize, setCandidatePageSize] = useState(10);
- const sourceNames: Record<string, string> = { "amm-mt": "AMM-MT", "amm-mg": "AMM-MG" };
+ const sourceNames: Record<string, string> = { "amm-mt": "AMM-MT", "amm-mg": "AMM-MG", ...Object.fromEntries(Object.entries(licitaSystemSources).map(([id,source])=>[id,source.label])) };
  const statuses = {
    published_to_catalog: { label: "Publicado", badge: "bg-emerald-100 text-emerald-900" },
    already_in_catalog: { label: "Já estava no catálogo", badge: "bg-slate-100 text-slate-800" },
@@ -573,6 +575,7 @@ function RadarPilotPage() {
    needs_evidence: { label: "Sem confirmação", badge: "bg-amber-50 text-amber-900" },
    changed_notice: { label: "Alteração ou suspensão", badge: "bg-amber-50 text-amber-900" },
    manual_verified: { label: "Validado manualmente", badge: "bg-emerald-50 text-emerald-800" },
+   source_closed: { label: "Não aberto na origem", badge: "bg-slate-100 text-slate-700" },
    rejected: { label: "Descartado", badge: "bg-slate-100 text-slate-700" },
  };
  const time = (value: Date | string | null | undefined) => {
@@ -628,6 +631,17 @@ function RadarPilotPage() {
        </article>;
      })}
    </div>}
+   <div className="mt-4 flex flex-wrap items-center gap-2">
+     <button type="button" className={updateButton} onClick={()=>licitaSystem.mutate()} disabled={licitaSystem.isPending}>
+       {licitaSystem.isPending ? "Lendo catálogos…" : "Coletar LicitaSystem agora"}
+     </button>
+     <p className="text-xs text-slate-600">Formoso, Cabeceira Grande e CONVALES: somente candidatos, sem envio a Oportunidades.</p>
+   </div>
+   {licitaSystem.error && <p role="alert" className="mt-2 text-sm text-rose-800">{adminErrorMessage(licitaSystem.error)}</p>}
+   {licitaSystem.data && <p role="status" className="mt-2 text-sm text-slate-700">
+     {licitaSystem.data.status==="collected" ? licitaSystem.data.runs.map(r=>`${sourceNames[r.source]}: ${r.count} candidato(s)${r.errors ? `, ${r.errors} alerta(s)` : ""}`).join(" · ")
+       : licitaSystem.data.status==="busy" ? "Já existe uma coleta em andamento." : "Uma coleta foi registrada há pouco; resultados atualizados."}
+   </p>}
    <p className="mt-4 text-xs text-slate-600">SECC Sergipe e TCE-PE nesta aba são diagnósticos, não fontes da fila. Horários no fuso de Brasília.</p>
  </section>
  <section aria-labelledby="radar-candidates" className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
@@ -676,6 +690,10 @@ function RadarPilotPage() {
              {c.automaticReason}
              {c.catalogOpportunityId && <a className="ml-2 font-semibold text-emerald-800 underline" href={`/app/opportunities/${c.catalogOpportunityId}`}>Ver oportunidade</a>}
            </p>
+           {c.payload?.sourceStatus && <p className="mt-1 text-xs text-slate-600">
+             Situação no catálogo de origem: {c.payload.sourceStatus}{c.payload.sessionEvidence ? ` · Sessão: ${c.payload.sessionEvidence}` : ""}
+           </p>}
+           {c.payload?.documentUrl && <p className="mt-1 text-xs"><a href={c.payload.documentUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-cyan-800 underline">Abrir edital (PDF)</a></p>}
            {c.officialStatus && <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800">
              <strong>{c.officialStatus === "open" ? "Recebimento aberto na consulta oficial" : "Recebimento não estava aberto na consulta oficial"}</strong>
              {c.officialCheckedAt && <span> · {time(c.officialCheckedAt)}</span>}

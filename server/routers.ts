@@ -1,3 +1,4 @@
+import { runRadarLicitaSystem } from "./services/orberadar-licitasystem";
 import { trackedPncpUrls } from "./services/trackedPncp";
 import { previewLicitaCon, probeCandidateSource } from "./connectors/candidate-sources";
 import { COMPRASNET_SE_DISPENSAS, previewComprasnetSeDispensas } from "./connectors/comprasnet-se-preview";
@@ -482,6 +483,7 @@ export const appRouter = router({
       const result = await probeTcePe(input.year);
       return { ...result, notices: result.notices.slice(0, 100), displayed: Math.min(result.notices.length, 100), totalExtracted: result.notices.length };
     }),
+    radarLicitaSystem: superadminProcedure.mutation(()=>runRadarLicitaSystem()),
     radarMgDiscovery: superadminProcedure.mutation(async () => runRadarAutomatic("amm-mg")),
     radarVerify: superadminProcedure.input(z.object({id:z.string().uuid(),deadline:z.string().datetime({offset:true}),evidence:z.string().trim().min(15).max(2000)})).mutation(({input})=>verifyRadarCandidate(input.id,input.deadline,input.evidence)),
     radarReview: superadminProcedure.query(()=>listRadarReview()),
