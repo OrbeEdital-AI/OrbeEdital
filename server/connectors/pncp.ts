@@ -79,6 +79,24 @@ function toRecord(value: unknown, requestUrl: string): ProcurementRecord {
   };
 }
 
+async function fetchPncpJson(url: URL, timeoutMs: number, maxRetries: number, retryFastNetwork: boolean) {
+  const started = performance.now();
+  try {
+    return await fetchOfficialJsonPage(url, timeoutMs, SOURCE, "data", maxRetries);
+  } catch (error) {
+    // Only retry an idempotent request with no established connection. Keep the
+    // scheduled call in its original time envelope, and do not retry 429/4xx here.
+    const pauseMs = 750;
+    const remainingMs = Math.floor(timeoutMs - (performance.now() - started) - pauseMs);
+    if (!retryFastNetwork || maxRetries !== 0 || !(error instanceof ConnectorError) ||
+        error.code !== "network" || remainingMs < 25_000) throw error;
+    await new Promise(resolve => setTimeout(resolve, pauseMs));
+    const remainingAfterPause = Math.floor(timeoutMs - (performance.now() - started));
+    if (remainingAfterPause < 25_000) throw error;
+    return fetchOfficialJsonPage(url, remainingAfterPause, SOURCE, "data", 0);
+  }
+}
+
 async function fetchPages(
   endpoint: "publicacao" | "proposta",
   baseParams: Record<string, string | number | undefined>,
@@ -104,7 +122,7 @@ async function fetchPages(
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
 
-    const { response, body } = await fetchOfficialJsonPage(url, timeoutMs, SOURCE, "data", maxRetries);
+    const { response, body } = await fetchPncpJson(url, timeoutMs, maxRetries, options.retryFastNetwork === true);
     const data = optionalArray(body.data);
     const totalPages = optionalNumber(body.totalPaginas);
     pages.push({

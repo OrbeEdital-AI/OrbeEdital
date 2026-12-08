@@ -5,7 +5,7 @@ type SyncResult = Awaited<ReturnType<Sync>>;
 type Attempt = { status: "completed"; result: SyncResult }
   | { status: "failed"; error: string };
 type Lane = "urgent" | "coverage";
-type Cursor = { page: number; deadline: string };
+type Cursor = { page: number; deadline: string; pageSize?: 25 };
 type LaneState = { index: number; retry: boolean; cursors: Record<string, Cursor> };
 type Health = { status: Attempt["status"]; at?: string; fetched?: number };
 
@@ -30,7 +30,7 @@ async function attempt(call: () => Promise<SyncResult>): Promise<Attempt> {
   }
 }
 
-async function openBatch(lane: Lane, raw: unknown, now: Date, sync: Sync) {
+async function openBatch(lane: Lane, raw: unknown, now: Date, sync: Sync, timeoutAllowanceMs = 40_000) {
   const state = object(raw);
   const order = openModalities[lane];
   const index = boundedIndex(state.index, order.length);
@@ -40,18 +40,27 @@ async function openBatch(lane: Lane, raw: unknown, now: Date, sync: Sync) {
     const saved = object(object(state.cursors)[code]);
     if (typeof saved.page === "number" && Number.isSafeInteger(saved.page) && saved.page >= 1 &&
         typeof saved.deadline === "string" && /^\d{8}$/.test(saved.deadline) && saved.deadline >= date(now)) {
-      cursors[code] = { page: saved.page, deadline: saved.deadline };
+      cursors[code] = { page: saved.page, deadline: saved.deadline, ...(lane === "coverage" && saved.pageSize === 25 ? { pageSize: 25 as const } : {}) };
     }
   }
   const cursor = cursors[modality] ?? { page: 1, deadline: date(now, days[lane]) };
   // Commit one page at a time. A timeout on a deep page cannot discard an earlier page.
+  const pageSize = cursor.pageSize ?? 50;
+  const pageTimeoutMs = lane === "coverage" && state.retry === true
+    ? Math.max(40_000, Math.min(54_000, timeoutAllowanceMs)) : 40_000;
   const run = await attempt(() => sync("pncp", {
     mode: "open", openLane: lane, openModalityCode: modality, openDeadline: cursor.deadline,
-    startPage: cursor.page, maxPages: 1, pageSize: 50, timeoutMs: 40_000, maxRetries: 0,
+    startPage: cursor.page, maxPages: 1, pageSize, timeoutMs: pageTimeoutMs, maxRetries: 0,
   }));
   const retry = run.status === "failed" && state.retry !== true;
   if (run.status === "failed") {
-    cursors[modality] = cursor;
+    // After both coverage attempts time out, use half-sized pages at the same
+    // record offset. Keep the 90-day cutoff and never skip the failed page.
+    const useSmallerPage = lane === "coverage" && state.retry === true && pageSize === 50 && /\btimeout\b/i.test(run.error);
+    const smallerPage = (cursor.page - 1) * 2 + 1;
+    cursors[modality] = useSmallerPage && Number.isSafeInteger(smallerPage)
+      ? { ...cursor, page: smallerPage, pageSize: 25 }
+      : cursor;
   } else if (run.result.reportedTotalPages !== null && cursor.page < run.result.reportedTotalPages) {
     cursors[modality] = { ...cursor, page: cursor.page + 1 };
   } else {
@@ -59,7 +68,7 @@ async function openBatch(lane: Lane, raw: unknown, now: Date, sync: Sync) {
   }
   // Retry once in the following scheduled round, then give other modalities a turn.
   const next: LaneState = { index: retry ? index : (index + 1) % order.length, retry, cursors };
-  return { ...run, lane, modality, page: cursor.page, deadline: cursor.deadline, next };
+  return { ...run, lane, modality, page: cursor.page, pageSize, pageTimeoutMs, deadline: cursor.deadline, next };
 }
 
 const health = (run: Attempt, old: unknown, at: string): Health => {
@@ -70,22 +79,37 @@ const health = (run: Attempt, old: unknown, at: string): Health => {
 };
 
 export async function collectScheduledPncp(configuration: Record<string, unknown>, sync: Sync, now = new Date()) {
+  const started = performance.now();
   const modalityIndex = boundedIndex(configuration.publicationModalityIndex, modalities.length);
   const publicationModality = modalities[modalityIndex];
+  const previousRetry = object(configuration.pncpPublicationRetry);
+  const hasSavedWindow = previousRetry.modality === publicationModality &&
+    typeof previousRetry.from === "string" && /^\d{8}$/.test(previousRetry.from) && previousRetry.from >= date(now, -4) &&
+    typeof previousRetry.to === "string" && /^\d{8}$/.test(previousRetry.to) && previousRetry.to <= date(now) &&
+    previousRetry.from <= previousRetry.to;
+  const window = hasSavedWindow
+    ? { from: String(previousRetry.from), to: String(previousRetry.to) }
+    : { from: date(now, -2), to: date(now) };
   const publication = await attempt(() => sync("pncp", {
     mode: "publication", daysBack: 2, modalityCodes: [publicationModality],
     startPage: 1, maxPages: 1, pageSize: 50, timeoutMs: 40_000,
-    maxRetries: 0, supplementalOpenProposals: false,
+    maxRetries: 0, retryFastNetwork: true, supplementalOpenProposals: false, scheduledPublicationWindow: window,
   }));
+  const retryPublication = publication.status === "failed" && !hasSavedWindow &&
+    /\b(?:network|timeout|http_429|http_5\d{2})\b/i.test(publication.error);
   const state = object(configuration.pncpOpenBatches);
   // Keep ingestion serial: both batches can update the same opportunity and connector.
   const urgent = await openBatch("urgent", state.urgent, now, sync);
-  const coverage = await openBatch("coverage", state.coverage, now, sync);
+  // A coverage retry can borrow time left by faster earlier batches without
+  // increasing the original 3 × 40-second network envelope.
+  const coverage = await openBatch("coverage", state.coverage, now, sync, Math.floor(120_000 - (performance.now() - started)));
   const openBatches = [urgent, coverage].map(({ next: _next, ...batch }) => batch);
   const oldHealth = object(configuration.pncpScheduledHealth);
   const at = new Date().toISOString();
   const updatedConfiguration = {
-    ...configuration, nextPublicationPage: 1, publicationModalityIndex: (modalityIndex + 1) % modalities.length,
+    ...configuration, nextPublicationPage: 1,
+    publicationModalityIndex: retryPublication ? modalityIndex : (modalityIndex + 1) % modalities.length,
+    pncpPublicationRetry: retryPublication ? { modality: publicationModality, ...window } : null,
     pncpOpenBatches: { urgent: urgent.next, coverage: coverage.next },
     pncpScheduledHealth: {
       publication: health(publication, oldHealth.publication, at),
@@ -95,5 +119,5 @@ export async function collectScheduledPncp(configuration: Record<string, unknown
   };
   const successful = [urgent, coverage, publication].flatMap(value => value.status === "completed" ? [value.result] : []);
   return { open: urgent.status === "completed" ? urgent : coverage, openBatches,
-    publication: { ...publication, modality: publicationModality }, updatedConfiguration, successful };
+    publication: { ...publication, modality: publicationModality, window, scheduledRetry: hasSavedWindow }, updatedConfiguration, successful };
 }

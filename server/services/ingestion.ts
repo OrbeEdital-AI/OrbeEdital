@@ -18,6 +18,8 @@ export type SyncInput = {
   startPage?: number;
   timeoutMs?: number;
   maxRetries?: number;
+  retryFastNetwork?: boolean;
+  scheduledPublicationWindow?: { from: string; to: string };
   supplementalOpenProposals?: boolean;
   mode?: "publication" | "open";
   openModalityCode?: number;
@@ -172,6 +174,8 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
   }
 
   const daysBack = Math.min(120, Math.max(1, input.daysBack ?? 7));
+  const scheduledWindow = input.scheduledPublicationWindow;
+  if (scheduledWindow && (sourceCode !== "pncp" || mode !== "publication" || input.supplementalOpenProposals !== false || input.startPage !== 1 || !/^\d{8}$/.test(scheduledWindow.from) || !/^\d{8}$/.test(scheduledWindow.to))) throw new Error("Janela agendada do PNCP inválida.");
   if (input.cnpj && !/^\d{14}$/.test(input.cnpj)) throw new Error("CNPJ deve conter 14 dígitos.");
   if ((input.publicationFrom || input.publicationTo) && (!input.cnpj || sourceCode !== "pncp" || mode !== "publication")) throw new Error("Período específico exige recuperação PNCP por CNPJ.");
   if ([input.publicationFrom, input.publicationTo].some(value => value && !/^\d{8}$/.test(value))) throw new Error("Datas devem usar yyyyMMdd.");
@@ -188,8 +192,8 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
   // Continue a bounded snapshot only when the query dimensions match.
   // This avoids confusing the publication cursor with the open-proposals cursor.
   let effectiveStartPage = input.startPage ?? 1;
-  let publicationFrom = input.publicationFrom ?? dateOnly(from, true);
-  let publicationTo = input.publicationTo ?? dateOnly(now, true);
+  let publicationFrom = scheduledWindow?.from ?? input.publicationFrom ?? dateOnly(from, true);
+  let publicationTo = scheduledWindow?.to ?? input.publicationTo ?? dateOnly(now, true);
   if (publicationFrom > publicationTo) throw new Error("Data inicial posterior à final.");
   if (sourceCode === "pncp" && input.startPage === undefined && !allPages && !input.cnpj) {
     const recentRuns = await db.select({ metadata: syncRuns.metadata })
@@ -242,7 +246,7 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
           const pages = sourceCode === "pncp"
             ? mode === "open"
               ? await searchPncpOpen({ dataFinal: openDeadline!, codigoModalidadeContratacao: modalityCode, cnpj: input.cnpj, page: effectiveStartPage, maxPages, allPages, tamanhoPagina: pageSize, timeoutMs: input.timeoutMs, maxRetries: input.maxRetries })
-              : await searchPncp({ dataInicial: publicationFrom, dataFinal: publicationTo, codigoModalidadeContratacao: modalityCode!, cnpj: input.cnpj, page: effectiveStartPage, maxPages, allPages, tamanhoPagina: pageSize, timeoutMs: input.timeoutMs, maxRetries: input.maxRetries })
+              : await searchPncp({ dataInicial: publicationFrom, dataFinal: publicationTo, codigoModalidadeContratacao: modalityCode!, cnpj: input.cnpj, page: effectiveStartPage, maxPages, allPages, tamanhoPagina: pageSize, timeoutMs: input.timeoutMs, maxRetries: input.maxRetries, retryFastNetwork: input.retryFastNetwork })
             : await searchCompras({ dataPublicacaoPncpInicial: dateOnly(from, false), dataPublicacaoPncpFinal: dateOnly(now, false), codigoModalidade: modalityCode!, page: 1, maxPages, allPages, tamanhoPagina: pageSize });
           return { modalityCode, pages, error: null as unknown };
         } catch (error) {

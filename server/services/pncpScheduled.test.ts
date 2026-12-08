@@ -57,3 +57,48 @@ describe("scheduled PNCP", () => {
     }
   });
 });
+
+describe("scheduled PNCP transient recovery", () => {
+  it("keeps the same publication modality and date window for one following round", async () => {
+    const sync = vi.fn<typeof syncConnector>().mockResolvedValue(record(1, 1))
+      .mockRejectedValueOnce(new Error("Falha ao consultar a fonte oficial (network)."));
+    const first = await collectScheduledPncp({ publicationModalityIndex: 2 }, sync, now);
+    expect(first.updatedConfiguration.pncpPublicationRetry).toEqual({ modality: 9, from: "20261205", to: "20261207" });
+    expect(first.updatedConfiguration.publicationModalityIndex).toBe(2);
+    expect(first.successful).toHaveLength(2);
+    sync.mockClear().mockRejectedValueOnce(new Error("Falha ao consultar a fonte oficial (network)."));
+    const next = await collectScheduledPncp(first.updatedConfiguration, sync, new Date("2026-12-08T00:00:00Z"));
+    expect(sync.mock.calls[0][1]).toMatchObject({ modalityCodes: [9], retryFastNetwork: true, maxRetries: 0, scheduledPublicationWindow: { from: "20261205", to: "20261207" }});
+    expect(next.updatedConfiguration.publicationModalityIndex).toBe(3);
+    expect(next.updatedConfiguration.pncpPublicationRetry).toBeNull();
+  });
+
+  it("retries the same coverage page first, then halves width without skipping records", async () => {
+    const sync = vi.fn<typeof syncConnector>().mockResolvedValue(record(1, 1))
+      .mockRejectedValueOnce(new Error("HTTP unavailable")); // publication on first round
+    sync.mockImplementation(async (_source, input) => {
+      if (input?.openLane === "coverage") throw new Error("Falha ao consultar a fonte oficial (timeout).");
+      return record(1, 1);
+    });
+    const config = { pncpOpenBatches: { coverage: { index: 0, cursors: { 8: { page: 4, deadline: "20270307" } } } } };
+    const first = await collectScheduledPncp(config, sync, now);
+    expect(first.updatedConfiguration.pncpOpenBatches.coverage.cursors[8]).toEqual({page:4,deadline:"20270307"});
+    const second = await collectScheduledPncp(first.updatedConfiguration, sync, now);
+    expect(sync.mock.calls.at(-1)?.[1]).toMatchObject({ startPage:4, pageSize:50, timeoutMs:54_000 });
+    expect(second.updatedConfiguration.pncpOpenBatches.coverage.cursors[8]).toEqual({page:7,deadline:"20270307",pageSize:25});
+    const resume = { ...second.updatedConfiguration, pncpOpenBatches: { ...second.updatedConfiguration.pncpOpenBatches, coverage: { ...second.updatedConfiguration.pncpOpenBatches.coverage, index: 0 } } };
+    sync.mockResolvedValue(record(7, 20));
+    const third = await collectScheduledPncp(resume,sync,now);
+    expect(sync.mock.calls.at(-1)?.[1]).toMatchObject({ startPage:7, pageSize:25, openDeadline:"20270307" });
+    expect(third.updatedConfiguration.pncpOpenBatches.coverage.cursors[8]).toEqual({page:8,deadline:"20270307",pageSize:25});
+  });
+
+  it("does not let a coverage retry increase the existing network budget", async () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValueOnce(78_000);
+    try {
+      const sync = vi.fn<typeof syncConnector>().mockResolvedValue(record(1,1));
+      await collectScheduledPncp({pncpOpenBatches:{coverage:{retry:true}}},sync,now);
+      expect(sync.mock.calls.at(-1)?.[1]).toMatchObject({timeoutMs:42_000});
+    } finally { clock.mockRestore(); }
+  });
+});

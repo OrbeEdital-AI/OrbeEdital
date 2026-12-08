@@ -69,6 +69,8 @@ export interface PaginationOptions {
   /** Abort timeout per HTTP request. */
   timeoutMs?: number;
   maxRetries?: number;
+  /** Optional PNCP retry on a fast transport error, sharing the original timeout. */
+  retryFastNetwork?: boolean;
 }
 
 export const DEFAULT_MAX_PAGES = 3;
