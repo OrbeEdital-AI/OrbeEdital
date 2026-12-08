@@ -54,6 +54,7 @@ import {
   listSavedSearches,
   saveSearch,
   searchOpportunities,
+  searchOpportunityNoticePreview,
   toggleFavorite,
   ensureBuiltInConnectors,
 } from "./services/opportunities";
@@ -234,6 +235,7 @@ export const appRouter = router({
   }),
   opportunities: router({
     search: protectedProcedure.input(opportunitySearchSchema).query(({ input, ctx }) => searchOpportunities(input, ctx.user.id)),
+    noticePreview: protectedProcedure.input(opportunitySearchSchema).query(({ input, ctx }) => searchOpportunityNoticePreview(input, ctx.user.id)),
     recordSearch: protectedProcedure.mutation(async ({ ctx }) => {
       if (ctx.user.role === "user") {
         try { await recordSearchUsage(ctx.user.id); }

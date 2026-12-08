@@ -1,7 +1,7 @@
 import { trpc } from "@/lib/trpc";
 import { createCsrfFetch } from "@/lib/csrfFetch";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { httpBatchLink } from "@trpc/client";
+import { httpBatchLink, httpLink, splitLink } from "@trpc/client";
 import { createRoot } from "react-dom/client";
 import superjson from "superjson";
 import App from "./App";
@@ -18,12 +18,14 @@ function readCsrfCookie(): string | undefined {
 
 const csrf = createCsrfFetch((input, init) => globalThis.fetch(input, init), readCsrfCookie);
 
+const linkOptions = { url: "/api/trpc", transformer: superjson, fetch: csrf.fetch };
 const trpcClient = trpc.createClient({
   links: [
-    httpBatchLink({
-      url: "/api/trpc",
-      transformer: superjson,
-      fetch: csrf.fetch,
+    // A batched HTTP response would wait for the slower full result and hide the preview.
+    splitLink({
+      condition: op => op.path === "opportunities.noticePreview",
+      true: httpLink(linkOptions),
+      false: httpBatchLink(linkOptions),
     }),
   ],
 });

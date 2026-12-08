@@ -456,6 +456,7 @@ export function OpportunityList({
   empty,
   onRetry,
   compact = false,
+  allowFavorites = true,
   pagination,
 }: {
   items: AnyOpportunity[];
@@ -464,6 +465,7 @@ export function OpportunityList({
   empty: string;
   onRetry?: () => void;
   compact?: boolean;
+  allowFavorites?: boolean;
   pagination?: { page: number; totalPages: number; total: number; onPageChange: (page: number) => void };
 }) {
   const toggle = useOpportunityFavorite();
@@ -524,7 +526,7 @@ export function OpportunityList({
                 <span className="inline-flex items-center gap-1 font-medium text-cyan-900"><RefreshCw size={12} /> Extraída em: {dateTime(item.lastSyncedAt)}</span>
               </div>
             </div>
-            <button
+            {allowFavorites && <button
               aria-label="Alternar favorito"
               aria-pressed={isFavoritesPage || item.isFavorite === true}
               disabled={toggle.isPending(item.id)}
@@ -535,7 +537,7 @@ export function OpportunityList({
                 size={17}
                 fill={isFavoritesPage || item.isFavorite ? "currentColor" : "none"}
               />
-            </button>
+            </button>}
           </div>
           {item.sourceUrl && (
             <a

@@ -1,8 +1,10 @@
 import { and, or, sql, type SQL } from "drizzle-orm";
 
-// Keep this mapping in lockstep. The previous map had an extra 'o', so ç became u.
-export const SEARCH_ACCENTED = "áàâãäåéèêëíìîïóòôöúùûüçñ";
-export const SEARCH_PLAIN = "aaaaaaeeeeiiiioooouuuucn";
+// Derive PostgreSQL's translation from the same normalization as the input.
+// Include the complete Portuguese accent set, including õ.
+const stripAccents = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+export const SEARCH_ACCENTED = "áàâãäåéèêëíìîïóòôõöúùûüçñ";
+export const SEARCH_PLAIN = stripAccents(SEARCH_ACCENTED);
 const STOP = new Set(["de", "da", "do", "das", "dos", "em", "para", "com", "um", "uma"]);
 const NUM = "[0-9]+(?:[.,][0-9]+)?";
 const NUM_LEFT = "(?<![a-z0-9.,])";
@@ -17,7 +19,7 @@ const UNITS: Readonly<Record<string, string>> = {
   v: "v|volts?",
 };
 const unitNames = Object.keys(UNITS).sort((a, b) => b.length - a.length).join("|");
-const normalized = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+const normalized = (text: string) => stripAccents(text.toLowerCase()).trim();
 const escapeLike = (term: string) => term.replace(/[\\%_]/g, "\\$&");
 const numPattern = (term: string) => term.replace(/[.,]/g, "[.,]");
 const numVariants = (term: string) => /[.,]/.test(term) ? [term.replace(",", "."), term.replace(".", ",")] : [term];

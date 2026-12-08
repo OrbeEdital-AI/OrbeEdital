@@ -1,4 +1,4 @@
-import { opportunityTextMatch, parseOpportunityText, SEARCH_ACCENTED, SEARCH_PLAIN } from "./opportunitySearch";
+import { opportunityTextMatch, parseOpportunityText } from "./opportunitySearch";
 import { TRACKED_DETAIL_FRESH_DAYS } from "./trackedPncp";
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, lte, or, sql, sum } from "drizzle-orm";
 import {
@@ -94,13 +94,7 @@ export async function ensureBuiltInConnectors() {
   }
 }
 
-const SEARCH_ACCENTED = "áàâãäåéèêëíìîïóòôõöúùûüçñ";
-const SEARCH_PLAIN = "aaaaaaeeeeiiiiooooouuuucn";
-function normalizedSearchField(field: unknown) {
-  return sql`translate(lower(coalesce(${field}, '')), ${SEARCH_ACCENTED}, ${SEARCH_PLAIN})`;
-}
-
-function buildFilters(filters: OpportunityFilters) {
+function buildFilters(filters: OpportunityFilters, noticeOnly = false) {
   const clauses = [];
   const query = filters.query?.trim();
   const parsed = query ? parseOpportunityText(query) : null;
@@ -108,11 +102,15 @@ function buildFilters(filters: OpportunityFilters) {
     // Each alternative must match one description. Do not synthesize a product
     // out of unrelated words on different lines in the same procurement.
     const notice = opportunityTextMatch(sql`concat_ws(' ', ${opportunities.title}, ${opportunities.description})`, parsed);
-    const item = opportunityTextMatch(sql`concat_ws(' ', oi.description, oi.specifications, oi.catalog_code)`, parsed);
-    clauses.push(or(notice, sql`exists (
-      select 1 from opportunity_items oi where oi.opportunity_id = ${opportunities.id}
-      and (${item})
-    )`)!);
+    if (noticeOnly) {
+      clauses.push(notice);
+    } else {
+      const item = opportunityTextMatch(sql`concat_ws(' ', oi.description, oi.specifications, oi.catalog_code)`, parsed);
+      clauses.push(or(notice, sql`exists (
+        select 1 from opportunity_items oi where oi.opportunity_id = ${opportunities.id}
+        and (${item})
+      )`)!);
+    }
   }
   if (filters.states?.length) clauses.push(inArray(opportunities.state, filters.states.map(state => state.toUpperCase())));
   if (filters.municipality?.trim()) clauses.push(ilike(opportunities.municipality, `%${filters.municipality.trim()}%`));
@@ -181,6 +179,24 @@ export async function searchOpportunities(filters: OpportunityFilters, userId: s
       return { ...presentOpportunity(row.opportunity), sourceName: row.sourceName, sourceCode: row.sourceCode, isFavorite: favoriteIds.has(row.opportunity.id) };
     }),
   };
+}
+
+/** Fast, partial first page while the full item search is in progress. */
+export async function searchOpportunityNoticePreview(filters: OpportunityFilters, userId: string) {
+  if (!filters.query?.trim() || !parseOpportunityText(filters.query)) return [];
+  const db = getDb();
+  const rows = await db.select({
+    opportunity: opportunities, sourceName: connectors.name, sourceCode: connectors.code,
+  }).from(opportunities).innerJoin(connectors, eq(opportunities.connectorId, connectors.id))
+    .where(buildFilters(filters, true))
+    .orderBy(desc(opportunities.publicationDate), desc(opportunities.lastSyncedAt), asc(opportunities.id))
+    .limit(OPPORTUNITIES_PAGE_SIZE);
+  const ids = rows.map(row => row.opportunity.id);
+  const saved = ids.length ? await db.select({ id: favorites.opportunityId }).from(favorites)
+    .where(and(eq(favorites.userId, userId), inArray(favorites.opportunityId, ids))) : [];
+  const favoriteIds = new Set(saved.map(row => row.id));
+  return rows.map(row => ({ ...presentOpportunity(row.opportunity), sourceName: row.sourceName,
+    sourceCode: row.sourceCode, isFavorite: favoriteIds.has(row.opportunity.id) }));
 }
 
 export async function getOpportunityDetail(id: string, userId: string) {

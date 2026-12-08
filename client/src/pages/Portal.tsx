@@ -113,27 +113,28 @@ export default function Portal() {
   });
   const recommendations = trpc.dashboard.recommendations.useQuery(undefined, { enabled: !!auth.user && emailVerified && accessReady && path === "/app" });
   const handleExplicitSearch = async () => { await recordSearch.mutateAsync(); };
-  const searchQuery = trpc.opportunities.search.useQuery(
-    {
-      query: query || undefined,
-      states: state ? [state] : undefined,
-      source: source || undefined,
-      onlyOpen: true,
-      deadlineFrom,
-      deadlineTo,
-      createdFrom,
-      page,
-      pageSize: 25,
-    },
-    {
-      enabled:
-        !!auth.user &&
-        emailVerified &&
-        accessReady &&
-        path === "/app/opportunities" &&
-        (!savedSearchRequested || restoredSearchUrl === locationSearch),
-    }
-  );
+  const searchInput = {
+    query: query || undefined,
+    states: state ? [state] : undefined,
+    source: source || undefined,
+    onlyOpen: true,
+    deadlineFrom,
+    deadlineTo,
+    createdFrom,
+    page,
+    pageSize: 25,
+  };
+  const searchEnabled = !!auth.user && emailVerified && accessReady &&
+    path === "/app/opportunities" && (!savedSearchRequested || restoredSearchUrl === locationSearch);
+  const searchQuery = trpc.opportunities.search.useQuery(searchInput, { enabled: searchEnabled });
+  const noticePreview = trpc.opportunities.noticePreview.useQuery(searchInput, {
+    enabled: searchEnabled && page === 1 && !!query.trim() && !searchQuery.data &&
+      (searchQuery.isFetching || searchQuery.isError),
+    retry: false,
+    staleTime: 20_000,
+  });
+  const showNoticePreview = searchEnabled && page === 1 && !searchQuery.data &&
+    !!noticePreview.data?.length && (searchQuery.isLoading || searchQuery.isError);
   const favorites = trpc.favorites.list.useQuery(undefined, {
     enabled: !!auth.user && emailVerified && accessReady && (path === "/app/favorites" || path === "/app"),
   });
@@ -479,13 +480,20 @@ export default function Portal() {
                   setSource={setSearchSource}
                   onSearch={handleExplicitSearch}
                 />
+                {showNoticePreview && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm text-cyan-950">
+                  <p>{searchQuery.isError
+                    ? "Mostrando os avisos encontrados no texto. A busca nos itens não terminou."
+                    : "Primeiros resultados encontrados no texto dos avisos. A busca nos itens ainda está em andamento."}</p>
+                  {searchQuery.isError && <button type="button" className="font-semibold underline" onClick={() => void searchQuery.refetch()}>Tentar busca completa novamente</button>}
+                </div>}
                 <OpportunityList
-                  items={(searchQuery.data?.items ?? []) as AnyOpportunity[]}
-                  loading={searchQuery.isLoading || (savedSearchRequested && restoredSearchUrl !== locationSearch)}
-                  error={searchQuery.error?.message}
+                  items={(searchQuery.data?.items ?? (showNoticePreview ? noticePreview.data : []) ?? []) as AnyOpportunity[]}
+                  allowFavorites={!showNoticePreview}
+                  loading={!showNoticePreview && (searchQuery.isLoading || (savedSearchRequested && restoredSearchUrl !== locationSearch))}
+                  error={showNoticePreview ? undefined : searchQuery.error?.message}
                   empty="Nenhuma oportunidade encontrada com estes filtros."
-                onRetry={() => searchQuery.refetch()}
-                pagination={searchQuery.data ? { page: searchQuery.data.page, totalPages: searchQuery.data.totalPages, total: searchQuery.data.total, onPageChange: setPage } : undefined}
+                  onRetry={() => searchQuery.refetch()}
+                  pagination={searchQuery.data ? { page: searchQuery.data.page, totalPages: searchQuery.data.totalPages, total: searchQuery.data.total, onPageChange: setPage } : undefined}
                 />
               </>
             </Route>
