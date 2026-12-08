@@ -1,3 +1,4 @@
+import { opportunityTextMatch, parseOpportunityText, SEARCH_ACCENTED, SEARCH_PLAIN } from "./opportunitySearch";
 import { TRACKED_DETAIL_FRESH_DAYS } from "./trackedPncp";
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, lte, or, sql, sum } from "drizzle-orm";
 import {
@@ -102,53 +103,16 @@ function normalizedSearchField(field: unknown) {
 function buildFilters(filters: OpportunityFilters) {
   const clauses = [];
   const query = filters.query?.trim();
-  if (query) {
-    // All meaningful terms must match the SAME product description (or the same
-    // notice title/description), not unrelated fields/items within a notice.
-    // Quoted queries enforce a contiguous exact phrase, ignoring case/accents.
-    const quoted = /^["“](.*)["”]$/.exec(query);
-    const cleaned = (quoted?.[1] ?? query).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-    const tokens = cleaned.match(/[a-z0-9]+(?:[.,][0-9]+)?/g) ?? [];
-    const stopwords = new Set(["de", "da", "do", "das", "dos", "em", "para", "com", "um", "uma"]);
-    const terms = tokens.filter(token => !stopwords.has(token)).slice(0, 24);
-    // General-purpose lexical search: no product-specific dictionary.
-    // PostgreSQL Portuguese stemming handles ordinary inflections; LIKE fallback
-    // retains technical codes such as 15W, 43, AB-123 and other literal terms.
-    const textFields = [
-      sql`concat_ws(' ', ${opportunities.title}, ${opportunities.description})`,
-    ];
-    const itemText = sql`concat_ws(' ', oi.description, oi.specifications, oi.catalog_code)`;
-    const normalized = (field: ReturnType<typeof sql>) =>
-      sql`translate(lower(${field}), ${SEARCH_ACCENTED}, ${SEARCH_PLAIN})`;
-    const pattern = (term: string) => "%" + term.replace(/[\\%_]/g, "\\$&") + "%";
-    const match = (field: ReturnType<typeof sql>) => {
-      const value = normalized(field);
-      if (quoted) return sql`${value} like ${pattern(cleaned)}`;
-      // Require every meaningful term in the SAME combined notice text or item.
-      // Portuguese stemming applies to alphabetic words, while numbers/model
-      // identifiers remain literal and mandatory.
-      // One full-text predicate per field, rather than a costly vector
-      // reconstruction for each word. Literal technical specs remain required.
-      const lexical = terms.filter(term => /^[a-z]{4,}$/.test(term));
-      const technical = terms.filter(term => !/^[a-z]{4,}$/.test(term));
-      return and(
-        ...(lexical.length ? [or(
-          and(...lexical.map(term => sql`${value} like ${pattern(term)}`))!,
-          sql`to_tsvector('portuguese', ${field}) @@ plainto_tsquery('portuguese', ${lexical.join(" ")})`
-        )!] : []),
-        ...technical.map(term => sql`${value} like ${pattern(term)}`)
-      )!;
-    };
-    if (terms.length) {
-      clauses.push(or(
-        ...textFields.map(match),
-        sql`exists (
-          select 1 from opportunity_items oi
-          where oi.opportunity_id = ${opportunities.id}
-          and (${match(itemText)})
-        )`,
-      )!);
-    }
+  const parsed = query ? parseOpportunityText(query) : null;
+  if (parsed) {
+    // Each alternative must match one description. Do not synthesize a product
+    // out of unrelated words on different lines in the same procurement.
+    const notice = opportunityTextMatch(sql`concat_ws(' ', ${opportunities.title}, ${opportunities.description})`, parsed);
+    const item = opportunityTextMatch(sql`concat_ws(' ', oi.description, oi.specifications, oi.catalog_code)`, parsed);
+    clauses.push(or(notice, sql`exists (
+      select 1 from opportunity_items oi where oi.opportunity_id = ${opportunities.id}
+      and (${item})
+    )`)!);
   }
   if (filters.states?.length) clauses.push(inArray(opportunities.state, filters.states.map(state => state.toUpperCase())));
   if (filters.municipality?.trim()) clauses.push(ilike(opportunities.municipality, `%${filters.municipality.trim()}%`));
@@ -174,26 +138,40 @@ export async function searchOpportunities(filters: OpportunityFilters, userId: s
   const where = buildFilters(filters);
   const page = Math.max(1, filters.page ?? 1);
   const pageSize = OPPORTUNITIES_PAGE_SIZE;
-  // Count and page retrieval are independent; execute concurrently to reduce request latency.
-  const [countRows, rows] = await Promise.all([
-    db.select({ total: count() }).from(opportunities).innerJoin(connectors, eq(opportunities.connectorId, connectors.id)).where(where),
-    db.select({ opportunity: opportunities, sourceName: connectors.name, sourceCode: connectors.code })
-    .from(opportunities)
-    .innerJoin(connectors, eq(opportunities.connectorId, connectors.id))
-    .where(where)
-    .orderBy(desc(opportunities.publicationDate), desc(opportunities.lastSyncedAt), asc(opportunities.id))
-    .limit(pageSize)
-    .offset((page - 1) * pageSize),
-  ]);
-  const totalRow = countRows[0];
+  const offset = (page - 1) * pageSize;
+  let total: number;
+  let rows: Array<{ opportunity: typeof opportunities.$inferSelect; sourceName: string; sourceCode: string }>;
+  if (filters.query?.trim()) {
+    // Searches by item are the expensive path. Count and return the page from
+    // one evaluation of the predicate rather than scanning items twice.
+    const found = await db.select({
+      opportunity: opportunities, sourceName: connectors.name, sourceCode: connectors.code,
+      total: sql<number>`count(*) over ()`.mapWith(Number),
+    }).from(opportunities).innerJoin(connectors, eq(opportunities.connectorId, connectors.id)).where(where)
+      .orderBy(desc(opportunities.publicationDate), desc(opportunities.lastSyncedAt), asc(opportunities.id)).limit(pageSize).offset(offset);
+    rows = found;
+    const [fallback] = !found.length && offset
+      ? await db.select({ total: count() }).from(opportunities).innerJoin(connectors, eq(opportunities.connectorId, connectors.id)).where(where)
+      : [];
+    total = found[0]?.total ?? fallback?.total ?? 0;
+  } else {
+    const [counts, result] = await Promise.all([
+      db.select({ total: count() }).from(opportunities).innerJoin(connectors, eq(opportunities.connectorId, connectors.id)).where(where),
+      db.select({ opportunity: opportunities, sourceName: connectors.name, sourceCode: connectors.code })
+        .from(opportunities).innerJoin(connectors, eq(opportunities.connectorId, connectors.id)).where(where)
+        .orderBy(desc(opportunities.publicationDate), desc(opportunities.lastSyncedAt), asc(opportunities.id)).limit(pageSize).offset(offset),
+    ]);
+    total = counts[0]?.total ?? 0;
+    rows = result;
+  }
   const ids = rows.map(row => row.opportunity.id);
   const saved = ids.length ? await db.select({ id: favorites.opportunityId }).from(favorites).where(and(eq(favorites.userId, userId), inArray(favorites.opportunityId, ids))) : [];
   const favoriteIds = new Set(saved.map(row => row.id));
   return {
-    total: totalRow?.total ?? 0,
+    total,
     page,
     pageSize,
-    totalPages: Math.max(1, Math.ceil(Number(totalRow?.total ?? 0) / pageSize)),
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
     items: rows.map(row => {
       return { ...presentOpportunity(row.opportunity), sourceName: row.sourceName, sourceCode: row.sourceCode, isFavorite: favoriteIds.has(row.opportunity.id) };
     }),
