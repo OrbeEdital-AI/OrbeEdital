@@ -6,19 +6,13 @@ import { searchPncpOpen } from "../connectors/pncp";
 import { normalizeProcurementStatus } from "../connectors/presentation";
 import type { ProcurementRecord } from "../connectors/types";
 import { getDb } from "../db";
-import { normalizeRecord } from "./ingestion";
+import { normalizeRecord, parsePncpProposalInstant } from "./ingestion";
 
 const canon = (v: unknown) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 const numberForYear = (value: unknown, year: number) => {
   const m = /^(\d{1,20})(?:\s*\/\s*(20\d{2}))?$/.exec(String(value ?? "").trim());
   return m && (!m[2] || Number(m[2]) === year) ? m[1].replace(/^0+(?=\d)/, "") : null;
 };
-export function brazilDate(value: string | null) {
-  const m = /^(20\d{2}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})?$/.exec(value ?? "");
-  if (!m || new Date(m[1]+"T00:00:00Z").toJSON()?.slice(0,10) !== m[1] || m[2] >= "24:00:00") return null;
-  const result = new Date(m[1]+"T"+m[2]+(m[3]??"")+(m[4]??"-03:00"));
-  return Number.isFinite(+result) ? result : null;
-}
 const calendar = (now: Date, days=0) => new Date(+now-10_800_000+days*86400000).toISOString().slice(0,10).replace(/-/g,"");
 
 function identity(r: ProcurementRecord) {
@@ -30,7 +24,7 @@ function identity(r: ProcurementRecord) {
   return p && proc ? { cnpj:m[1],year:Number(m[3]),p,proc } : null;
 }
 export function publishablePncp(r: ProcurementRecord, now: Date) {
-  const opening=brazilDate(r.proposalOpensAt), closing=brazilDate(r.proposalClosesAt);
+  const opening=parsePncpProposalInstant(r.proposalOpensAt), closing=parsePncpProposalInstant(r.proposalClosesAt);
   const status=normalizeProcurementStatus(r.raw);
   // Positive evidence: this record was returned by the PNCP endpoint for open proposals.
   // Conflicting, missing or non-active source states are not accepted.

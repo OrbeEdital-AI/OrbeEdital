@@ -61,3 +61,9 @@ describe("OrbeRadar: publicação automática baseada em evidência",()=>{
    expect(result).toEqual({status:"already_present",opportunityId:"existing"});
  });
 });
+
+it("mantém a hora oficial de Brasília em respostas com e sem fuso explícito",()=>{
+ expect(publishablePncp(record,now)?.closing.toISOString()).toBe("2026-12-09T02:59:00.000Z");
+ expect(publishablePncp({...record,proposalClosesAt:"2026-12-08T23:59:00-03:00"},now)?.closing.toISOString()).toBe("2026-12-09T02:59:00.000Z");
+ expect(publishablePncp({...record,proposalClosesAt:"2026-12-09T02:59:00Z"},now)?.closing.toISOString()).toBe("2026-12-09T02:59:00.000Z");
+});

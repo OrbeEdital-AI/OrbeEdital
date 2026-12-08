@@ -38,6 +38,13 @@ function parseDate(value: string | null | undefined): Date | null {
   return Number.isFinite(parsed.getTime()) ? parsed : null;
 }
 
+/** PNCP proposal times without an offset are wall times in Brasília. */
+export function parsePncpProposalInstant(value: string | null) {
+  const m = /^(20\d{2}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})?$/.exec(value ?? "");
+  if (!m || new Date(m[1]+"T00:00:00Z").toJSON()?.slice(0,10) !== m[1] || m[2] >= "24:00:00") return null;
+  return parseDate(m[1]+"T"+m[2]+(m[3]??"")+(m[4]??"-03:00"));
+}
+
 function dateKey(value: Date | null | undefined): string | null {
   return value ? value.toISOString() : null;
 }
@@ -321,6 +328,13 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
             }
 
             const existingRaw = existing.rawData && typeof existing.rawData === "object" ? existing.rawData : {};
+            const radar = existingRaw.radar;
+            if (radar && sourceCode === "pncp") {
+              // A later list collection must not shift a Radar record three hours
+              // earlier simply because the PNCP sent the same timestamp without offset.
+              next.openingDate = parsePncpProposalInstant(record.proposalOpensAt) ?? existing.openingDate;
+              next.proposalDeadline = parsePncpProposalInstant(record.proposalClosesAt) ?? existing.proposalDeadline;
+            }
             const follow = existingRaw.pncpFollow as { deadlineVerified?: boolean; statusVerified?: boolean; verifiedAt?: string } | undefined;
             const recentFollow = follow?.verifiedAt && Date.parse(follow.verifiedAt) > Date.now() - TRACKED_DETAIL_FRESH_DAYS * 86_400_000;
             // Individually verified PNCP fields must not regress when list feeds lag.
@@ -329,7 +343,7 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
             const change = comparableChanges(existing, next);
             const { connectorId: _incomingConnectorId, sourceKey: _incomingSourceKey, ...incomingValues } = next;
             const rawData = existing.connectorId === source.id
-              ? { ...next.rawData, ...(follow ? { pncpFollow: follow } : {}) }
+              ? { ...next.rawData, ...(follow ? { pncpFollow: follow } : {}), ...(radar ? { radar } : {}) }
               : {
                   ...existingRaw,
                   observedSources: [...new Set([
