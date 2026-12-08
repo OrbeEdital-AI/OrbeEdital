@@ -68,257 +68,215 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
       />
     );
   const allSources = query.data?.sources ?? [];
-  const activeSources = allSources.filter(source => source.enabled);
-  const inactiveSources = allSources.filter(source => !source.enabled);
-  const sourcesWithErrors = allSources.filter(source => source.status === "error" || Number(source.errorCount) > 0);
+  const events = query.data?.scheduleEvents ?? [];
+  const sourceRows = allSources.map(source => {
+    const scheduled = events.find(event => event.entityId === source.code);
+    const automaticStatus = scheduled?.action === "source.schedule.completed" ? "Concluída" :
+      scheduled?.action === "source.schedule.partial" ? "Parcial" :
+      scheduled?.action === "source.schedule.failed" ? "Falhou" : null;
+    const health = automaticStatus === "Parcial" ? "Coleta parcial" :
+      automaticStatus === "Falhou" || source.status === "error" ? "Com falha" :
+      automaticStatus === "Concluída" || source.status === "active" ? "Operacional" :
+      "Sem confirmação";
+    return { source, scheduled, automaticStatus, health };
+  });
+  const groups = [
+    {
+      id: "active",
+      label: "Fontes ativas",
+      description: "Integrações habilitadas para operação e sincronização.",
+      border: "border-emerald-200",
+      tone: "bg-emerald-50 text-emerald-800",
+      empty: "Nenhuma fonte habilitada está operacional no momento.",
+      rows: sourceRows.filter(({ source, health }) => source.enabled && health === "Operacional"),
+    },
+    {
+      id: "attention",
+      label: "Fontes com atenção",
+      description: "Integrações habilitadas com falha, coleta parcial ou sem operação confirmada.",
+      border: "border-amber-200",
+      tone: "bg-amber-50 text-amber-900",
+      empty: "Nenhuma fonte habilitada precisa de atenção.",
+      rows: sourceRows.filter(({ source, health }) => source.enabled && health !== "Operacional"),
+    },
+    {
+      id: "disabled",
+      label: "Fontes desativadas",
+      description: "Integrações pausadas. Não participam das sincronizações enquanto estiverem desativadas.",
+      border: "border-slate-200",
+      tone: "bg-slate-100 text-slate-700",
+      empty: "Nenhuma fonte está desativada.",
+      rows: sourceRows.filter(({ source }) => !source.enabled),
+    },
+  ];
   const scheduledTaskCount = allSources.filter(source => Boolean(source.configuration?.scheduledTaskUid)).length;
-  const orderedSources = [...allSources].sort((a, b) => Number(b.enabled) - Number(a.enabled));
   return (
     <>
-      <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="font-semibold text-[#102B4E]">Fontes em avaliação — acesso administrativo</h2>
-        <p className="mt-1 text-sm text-slate-600">Candidatas para ampliar a cobertura nacional. Não estão integradas nem são exibidas no portal do cliente.</p>
-        {candidates.isLoading && <p className="mt-3 text-sm text-slate-500">Carregando candidatas…</p>}
-        {candidates.error && <p className="mt-3 text-sm text-rose-700">Não foi possível consultar as fontes em avaliação.</p>}
-        <div className="mt-4 grid gap-3 md:grid-cols-2">
-          {candidates.data?.candidates.map(candidate => (
-            <article key={candidate.name} className="rounded-lg border border-slate-200 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-semibold text-[#102B4E]">{candidate.name}</h3>
-                <span className="rounded-full bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900">{candidate.status}</span>
+      {groups.map(group => (
+        <section key={group.id} aria-labelledby={`sources-${group.id}`} className="space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 pb-3">
+            <div>
+              <h2 id={`sources-${group.id}`} className="text-lg font-bold text-[#102B4E]">{group.label}</h2>
+              <p className="mt-1 text-sm text-slate-600">{group.description}</p>
+            </div>
+            <span className={`rounded-full px-3 py-1 text-xs font-bold ${group.tone}`}>{group.rows.length} {group.rows.length === 1 ? "fonte" : "fontes"}</span>
+          </div>
+          {group.rows.length === 0 && <p className="rounded-xl border border-dashed border-slate-200 bg-white p-4 text-sm text-slate-500">{group.empty}</p>}
+          {group.rows.map(({ source, scheduled, automaticStatus, health }) => (
+            <article key={source.code} className={`rounded-xl border bg-white p-4 sm:p-5 ${group.border}`}>
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-[#102B4E]">{source.name}</h3>
+                  <a
+                    className="mt-1 inline-flex max-w-full items-center gap-1 break-all text-xs text-cyan-800 hover:underline"
+                    href={source.baseUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <span>{source.baseUrl}</span>
+                    <ExternalLink size={12} />
+                  </a>
+                  <p className="mt-2 text-xs text-slate-500">
+                    Última tentativa: {dateTime(source.lastRunAt)} · Importados: {source.importedCount} · Erros acumulados: {source.errorCount}
+                    {source.averageDurationMs != null && ` · Duração média: ${source.averageDurationMs} ms`}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-600">
+                    Última coleta automática: {scheduled ? `${dateTime(scheduled.createdAt)} · ${automaticStatus}` : "sem execução registrada"}
+                  </p>
+                  {source.code === "pncp" && (() => {
+                    const health = source.configuration?.pncpScheduledHealth as Record<string, { at?: string; fetched?: number; status?: string }> | undefined;
+                    if (!health) return null;
+                    return <div className="mt-2 space-y-1 text-xs text-slate-600">{([
+                      ["publication", "Publicações"], ["urgent", "Propostas abertas · prazo próximo"], ["coverage", "Propostas abertas · cobertura"],
+                    ] as const).map(([key, label]) => <p key={key}>{label}: {health[key]?.status === "failed" ? "último lote falhou" : health[key]?.status === "completed" ? (health[key]?.fetched === 0 ? "último lote sem resultados" : "último lote concluído") : "sem execução registrada"} · Último lote bem-sucedido: {dateTime(health[key]?.at)}</p>)}</div>;
+                  })()}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${health === "Com falha" && source.enabled ? "bg-rose-50 text-rose-800" : group.tone}`}>{source.enabled ? health : "Desativada"}</span>
+                </div>
               </div>
-              <p className="mt-2 text-sm text-slate-700">{candidate.access}</p>
-              <p className="mt-1 text-xs text-slate-600">{candidate.notes}</p>
-              <p className="mt-2 text-xs text-slate-500">Prioridade: {candidate.priority}</p>
-              <div className="mt-2">
-              <a href={candidate.url} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-cyan-800 hover:underline">Consultar fonte <ExternalLink size={13}/></a>
-              {(candidate.name.includes("TCE-RS") || candidate.name.includes("Dados Abertos")) && <button type="button" disabled={candidateProbe.isPending} onClick={() => candidateProbe.mutate({ source: candidate.name.includes("TCE-RS") ? "tce-rs" : "dados-gov" })} className="mt-3 block rounded-lg border border-cyan-200 px-3 py-2 text-xs font-semibold text-cyan-900 hover:bg-cyan-50 disabled:opacity-50">Testar acesso ao catálogo</button>}
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <button
+                  disabled={!source.enabled || run.isPending}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#102B4E] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                  onClick={() =>
+                    run.mutate({
+                      sourceCode: source.code as "pncp" | "compras.gov.br",
+                      daysBack: 7,
+                      modalityCodes: [6],
+                      maxPages: 1,
+                    })
+                  }
+                >
+                  <RefreshCw
+                    className={run.isPending ? "animate-spin" : ""}
+                    size={15}
+                  />
+                  Sincronizar últimos 7 dias
+                </button>
+                <button
+                  className="rounded-lg border px-3 py-2 text-sm"
+                  disabled={configure.isPending}
+                  onClick={() => {
+                    const nextEnabled = !source.enabled;
+                    if (!nextEnabled) {
+                      setSourceConfirmation({
+                        title: `Desativar ${source.name}?`,
+                        description: `A fonte ${source.name} deixará de participar das sincronizações habilitadas. O catálogo existente não será apagado, mas novas oportunidades dessa origem poderão deixar de chegar até a reativação.`,
+                        action: () => configure.mutate({ code: source.code as "pncp" | "compras.gov.br", enabled: false }),
+                      });
+                    } else {
+                      configure.mutate({ code: source.code as "pncp" | "compras.gov.br", enabled: true });
+                    }
+                  }}
+                >
+                  {source.enabled ? "Desativar" : "Ativar"}
+                </button>
               </div>
+              <details className="mt-4 border-t border-slate-200 pt-3">
+                <summary className="cursor-pointer text-xs font-semibold text-cyan-900">Configurações de agendamento</summary>
+                <div className="mt-3 flex flex-wrap items-end gap-2">
+                  <label className="text-xs text-slate-600">
+                    Frequência (minutos)
+                    <input
+                      type="number"
+                      min={5}
+                      max={1440}
+                      className="ml-2 w-24 rounded-md border px-2 py-1.5 text-sm"
+                      value={
+                        frequencyMinutes[source.code] ??
+                        String(Math.round(source.frequencySeconds / 60))
+                      }
+                      onChange={event =>
+                        setFrequencyMinutes(value => ({
+                          ...value,
+                          [source.code]: event.target.value,
+                        }))
+                      }
+                    />
+                  </label>
+                  <button
+                    className="rounded-lg border px-3 py-2 text-sm"
+                    disabled={configure.isPending}
+                    onClick={() => {
+                      const minutes = Number(frequencyMinutes[source.code] ?? Math.round(source.frequencySeconds / 60));
+                      if (!Number.isInteger(minutes) || minutes < 5 || minutes > 1440) {
+                        toast.error("A frequência deve ser um número inteiro entre 5 e 1440 minutos.");
+                        return;
+                      }
+                      configure.mutate({ code: source.code as "pncp" | "compras.gov.br", frequencySeconds: minutes * 60 });
+                    }}
+                  >
+                    Salvar frequência
+                  </button>
+                  <p className="basis-full text-xs leading-5 text-slate-500">Salva o intervalo desejado no OrbeEdital. Não altera por si só o horário do agendador externo.</p>
+                </div>
+                <div className="mt-4 flex flex-wrap items-end gap-2 border-t pt-4">
+                  <label className="min-w-0 text-xs font-medium text-slate-600">
+                    Task UID após criar a tarefa
+                    <input
+                      className="mt-1 block w-80 max-w-full rounded-md border px-3 py-2 text-sm font-normal"
+                      value={
+                        taskUids[source.code] ??
+                        String(source.configuration?.scheduledTaskUid ?? "")
+                      }
+                      onChange={event =>
+                        setTaskUids(value => ({
+                          ...value,
+                          [source.code]: event.target.value,
+                        }))
+                      }
+                      placeholder="Identificador retornado pelo agendador"
+                    />
+                  </label>
+                  <p className="basis-full text-xs leading-5 text-slate-500">Task UID é o código único que o serviço de agendamento fornece quando você cria a tarefa. Cole esse código aqui para associar os callbacks daquela tarefa a esta fonte. Este campo não cria a tarefa; apenas vincula uma tarefa já criada.</p>
+                  <button
+                    className="rounded-lg border px-3 py-2 text-sm"
+                    disabled={saveTask.isPending}
+                    onClick={() =>
+                      saveTask.mutate({
+                        code: source.code as "pncp" | "compras.gov.br",
+                        taskUid:
+                          taskUids[source.code] ??
+                          String(source.configuration?.scheduledTaskUid ?? ""),
+                      })
+                    }
+                  >
+                    Salvar associação
+                  </button>
+                  <span className="text-xs text-slate-500">
+                    Associação cadastrada:{" "}
+                    {source.configuration?.scheduledTaskUid ? "sim" : "não"}
+                  </span>
+                </div>
+              </details>
+              {source.lastError && (
+                <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-4"><p className="flex items-center gap-2 text-sm font-semibold text-rose-800"><CircleAlert size={15}/> Último erro registrado</p><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-rose-900">{source.lastError}</p><p className="mt-2 text-xs text-rose-700">Consulte também as execuções recentes abaixo para comparar horário, status e quantidade de erros.</p></div>
+              )}
             </article>
           ))}
-        </div>
-      </section>
-      <div className="rounded-xl border border-cyan-200 bg-cyan-50 p-4 text-sm text-cyan-950">
-        <strong>Agendamentos externos: {scheduledTaskCount}/2 associações registradas.</strong> O painel mostra os callbacks gravados no OrbeEdital, mas não consulta o histórico interno do Heartbeat. Confira lá se cada tarefa continua habilitada e sem falhas; a tabela abaixo registra as execuções recebidas pelo aplicativo. A sincronização manual segue disponível.
-      </div>
-      <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="font-semibold text-[#102B4E]">Recuperação direcionada de licitações — PNCP</h2>
-        <p className="mt-1 text-xs leading-5 text-slate-500">Pesquise publicações por CNPJ do órgão e intervalo de publicação. A operação consulta o PNCP, registra a sincronização e gera trilha de auditoria. Não garante que editais anulados ou fora dos filtros estejam abertos.</p>
-        <form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={event => {
-          event.preventDefault();
-          const cnpj = recoveryCnpj.replace(/\D/g, "");
-          if (cnpj.length !== 14 || recoveryFrom > recoveryTo) {
-            toast.error("Informe um CNPJ de 14 dígitos e um intervalo válido.");
-            return;
-          }
-          const from = recoveryFrom.replace(/-/g, "");
-          const to = recoveryTo.replace(/-/g, "");
-          setSourceConfirmation({
-            title: "Confirmar recuperação direcionada do PNCP",
-            description: `Órgão CNPJ ${cnpj}. Publicações de ${recoveryFrom} até ${recoveryTo}. Consulta restrita à modalidade 6 e até 3 páginas por intervalo. Esta operação pode demorar, consumir recursos e não garante cobertura integral nem que todas as oportunidades estejam abertas.`,
-            action: () => recover.mutate({ cnpj, publicationFrom: from, publicationTo: to, modalityCodes: [6], maxPages: 3 }),
-          });
-        }}>
-          <label className="text-xs font-medium text-slate-600">CNPJ do órgão
-            <input value={recoveryCnpj} onChange={e => setRecoveryCnpj(e.target.value)} inputMode="numeric" maxLength={18} required className="mt-1 block w-44 rounded-lg border px-3 py-2 text-sm" placeholder="14 dígitos" />
-          </label>
-          <label className="text-xs font-medium text-slate-600">Publicação inicial
-            <input type="date" value={recoveryFrom} onChange={e => setRecoveryFrom(e.target.value)} required className="mt-1 block rounded-lg border px-3 py-2 text-sm" />
-          </label>
-          <label className="text-xs font-medium text-slate-600">Publicação final
-            <input type="date" value={recoveryTo} onChange={e => setRecoveryTo(e.target.value)} required className="mt-1 block rounded-lg border px-3 py-2 text-sm" />
-          </label>
-          <button type="submit" disabled={recover.isPending} className="rounded-lg bg-[#102B4E] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{recover.isPending ? "Consultando PNCP…" : "Executar recuperação"}</button>
-        </form>
-        <p className="mt-3 text-xs text-slate-500">Preencha o CNPJ e o período desejado. Nenhum órgão ou intervalo é selecionado automaticamente.</p>
-      </section>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          { label: "Fontes cadastradas", value: allSources.length, tone: "slate" },
-          { label: "Ativas", value: activeSources.length, tone: "emerald" },
-          { label: "Desativadas", value: inactiveSources.length, tone: "slate" },
-          { label: "Com histórico de erros", value: sourcesWithErrors.length, tone: "rose" },
-        ].map(item => (
-          <article key={item.label} className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{item.label}</p>
-            <p className="mt-2 text-2xl font-bold text-[#102B4E]">{item.value}</p>
-          </article>
-        ))}
-      </div>
-      <div className="space-y-7">
-        {orderedSources.map((source, index) => (
-          <div key={source.code} className="space-y-4">
-            {(index === 0 || source.enabled !== orderedSources[index - 1]?.enabled) && (
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-                <div>
-                  <h2 className="text-lg font-bold text-[#102B4E]">{source.enabled ? "Fontes ativas" : "Fontes desativadas"}</h2>
-                  <p className="mt-1 text-sm text-slate-500">{source.enabled ? "Integrações habilitadas para operação e sincronização." : "Integrações cadastradas, mas pausadas. Não executam sincronização manual."}</p>
-                </div>
-                <span className={`rounded-full px-3 py-1 text-xs font-bold ${source.enabled ? "bg-emerald-50 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>
-                  {source.enabled ? activeSources.length : inactiveSources.length} {source.enabled ? "ativas" : "desativadas"}
-                </span>
-              </div>
-            )}
-          <article
-            className={`rounded-xl border bg-white p-5 ${source.enabled ? "border-emerald-200" : "border-slate-200 opacity-90"}`}
-          >
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <h2 className="font-semibold text-[#102B4E]">{source.name}</h2>
-                <a
-                  className="mt-1 inline-flex items-center gap-1 text-xs text-cyan-800 hover:underline"
-                  href={source.baseUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {source.baseUrl}
-                  <ExternalLink size={12} />
-                </a>
-                <p className="mt-2 text-xs text-slate-500">
-                  Última tentativa: {date(source.lastRunAt)} · Próxima estimada:{" "}
-                  {source.configuration?.scheduledTaskUid
-                    ? date(source.nextRunAt)
-                    : "não agendada"}{" "}
-                  · Importados: {source.importedCount} · Erros:{" "}
-                  {source.errorCount} · Duração média:{" "}
-                  {source.averageDurationMs ?? "—"} ms
-                </p>
-                {(() => {
-                  const callback = query.data?.scheduleEvents.find(event => event.entityId === source.code);
-                  const status = callback?.action === "source.schedule.completed" ? "sincronização concluída" : callback?.action === "source.schedule.partial" ? "sincronização parcial" : callback ? "falha na sincronização" : "nenhum callback registrado pelo aplicativo";
-                  return <p className="mt-1 text-xs text-slate-600">Último callback externo confirmado: {callback ? date(callback.createdAt) + " · " + status : status}</p>;
-                })()}
-                {source.code === "pncp" && (() => {
-                  const health = source.configuration?.pncpScheduledHealth as Record<string, { at?: string; fetched?: number; status?: string }> | undefined;
-                  if (!health) return null;
-                  return <div className="mt-2 space-y-1 text-xs text-slate-600">{([
-                    ["publication", "Publicações"], ["urgent", "Propostas abertas · prazo próximo"], ["coverage", "Propostas abertas · cobertura"],
-                  ] as const).map(([key, label]) => <p key={key}>{label}: {health[key]?.status === "failed" ? "último lote falhou" : health[key]?.status === "completed" ? (health[key]?.fetched === 0 ? "último lote sem resultados" : "último lote concluído") : "sem execução registrada"} · Último lote bem-sucedido: {dateTime(health[key]?.at)}</p>)}</div>;
-                })()}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${source.enabled ? "bg-emerald-50 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{source.enabled ? "Ativa" : "Desativada"}</span>
-                <span className={`rounded-full px-2.5 py-1 text-xs ${source.status === "error" ? "bg-rose-50 text-rose-800" : "bg-blue-50 text-blue-800"}`}>Operação: {source.status}</span>
-              </div>
-            </div>
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <button
-                disabled={!source.enabled || run.isPending}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#102B4E] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
-                onClick={() =>
-                  run.mutate({
-                    sourceCode: source.code as "pncp" | "compras.gov.br",
-                    daysBack: 7,
-                    modalityCodes: [6],
-                    maxPages: 1,
-                  })
-                }
-              >
-                <RefreshCw
-                  className={run.isPending ? "animate-spin" : ""}
-                  size={15}
-                />
-                Sincronizar últimos 7 dias
-              </button>
-              <button
-                className="rounded-lg border px-3 py-2 text-sm"
-                disabled={configure.isPending}
-                onClick={() => {
-                  const nextEnabled = !source.enabled;
-                  if (!nextEnabled) {
-                    setSourceConfirmation({
-                      title: `Desativar ${source.name}?`,
-                      description: `A fonte ${source.name} deixará de participar das sincronizações habilitadas. O catálogo existente não será apagado, mas novas oportunidades dessa origem poderão deixar de chegar até a reativação.`,
-                      action: () => configure.mutate({ code: source.code as "pncp" | "compras.gov.br", enabled: false }),
-                    });
-                  } else {
-                    configure.mutate({ code: source.code as "pncp" | "compras.gov.br", enabled: true });
-                  }
-                }}
-              >
-                {source.enabled ? "Desativar" : "Ativar"}
-              </button>
-              <label className="text-xs text-slate-600">
-                Frequência (minutos)
-                <input
-                  type="number"
-                  min={5}
-                  max={1440}
-                  className="ml-2 w-24 rounded-md border px-2 py-1.5 text-sm"
-                  value={
-                    frequencyMinutes[source.code] ??
-                    String(Math.round(source.frequencySeconds / 60))
-                  }
-                  onChange={event =>
-                    setFrequencyMinutes(value => ({
-                      ...value,
-                      [source.code]: event.target.value,
-                    }))
-                  }
-                />
-              </label>
-              <button
-                className="rounded-lg border px-3 py-2 text-sm"
-                disabled={configure.isPending}
-                onClick={() => {
-                  const minutes = Number(frequencyMinutes[source.code] ?? Math.round(source.frequencySeconds / 60));
-                  if (!Number.isInteger(minutes) || minutes < 5 || minutes > 1440) {
-                    toast.error("A frequência deve ser um número inteiro entre 5 e 1440 minutos.");
-                    return;
-                  }
-                  configure.mutate({ code: source.code as "pncp" | "compras.gov.br", frequencySeconds: minutes * 60 });
-                }}
-              >
-                Salvar frequência
-              </button>
-              <p className="basis-full text-xs leading-5 text-slate-500">Define o intervalo desejado entre as execuções automáticas da fonte. Ex.: 30 minutos = solicitar uma nova execução a cada meia hora. Isso salva a configuração no OrbeEdital; o agendador externo também precisa estar configurado para respeitar esse intervalo.</p>
-            </div>
-            <div className="mt-4 flex flex-wrap items-end gap-2 border-t pt-4">
-              <label className="text-xs font-medium text-slate-600">
-                Task UID após criar a tarefa
-                <input
-                  className="mt-1 block w-80 max-w-full rounded-md border px-3 py-2 text-sm font-normal"
-                  value={
-                    taskUids[source.code] ??
-                    String(source.configuration?.scheduledTaskUid ?? "")
-                  }
-                  onChange={event =>
-                    setTaskUids(value => ({
-                      ...value,
-                      [source.code]: event.target.value,
-                    }))
-                  }
-                  placeholder="Identificador retornado pelo agendador"
-                />
-              </label>
-              <p className="basis-full text-xs leading-5 text-slate-500">Task UID é o código único que o serviço de agendamento fornece quando você cria a tarefa. Cole esse código aqui para associar os callbacks daquela tarefa a esta fonte. Este campo não cria a tarefa; apenas vincula uma tarefa já criada.</p>
-              <button
-                className="rounded-lg border px-3 py-2 text-sm"
-                disabled={saveTask.isPending}
-                onClick={() =>
-                  saveTask.mutate({
-                    code: source.code as "pncp" | "compras.gov.br",
-                    taskUid:
-                      taskUids[source.code] ??
-                      String(source.configuration?.scheduledTaskUid ?? ""),
-                  })
-                }
-              >
-                Salvar associação
-              </button>
-              <span className="text-xs text-slate-500">
-                Associação cadastrada:{" "}
-                {source.configuration?.scheduledTaskUid ? "sim" : "não"}
-              </span>
-            </div>
-            {source.lastError && (
-              <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-4"><p className="flex items-center gap-2 text-sm font-semibold text-rose-800"><CircleAlert size={15}/> Último erro registrado</p><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-rose-900">{source.lastError}</p><p className="mt-2 text-xs text-rose-700">Consulte também as execuções recentes abaixo para comparar horário, status e quantidade de erros.</p></div>
-            )}
-          </article>
-          </div>
-        ))}
-        {!orderedSources.length && <div className="rounded-xl border border-dashed bg-white p-10 text-center text-sm text-slate-500">Nenhuma fonte cadastrada.</div>}
-      </div>
+        </section>
+      ))}
       {sourceConfirmation && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" onMouseDown={e => { if (e.target === e.currentTarget && !recover.isPending && !configure.isPending) setSourceConfirmation(null); }}>
         <div role="alertdialog" aria-modal="true" aria-labelledby="source-confirm-title" aria-describedby="source-confirm-description" className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
           <h2 id="source-confirm-title" className="text-lg font-bold text-slate-900">{sourceConfirmation.title}</h2>
@@ -368,6 +326,63 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
           <EmptyState message="Nenhuma sincronização registrada." />
         )}
         <AdminPagination total={query.data?.runs.filter((r: any) => (runStatus === "all" || r.run.status === runStatus) && String(r.sourceName ?? "").toLowerCase().includes(runSearch.toLowerCase())).length ?? 0} page={runPage} pageSize={runPageSize} onPageChange={setRunPage} onPageSizeChange={size => { setRunPageSize(size); setRunPage(1); }} />
+      </section>
+      <div className="rounded-xl border border-cyan-200 bg-cyan-50 p-4 text-sm text-cyan-950">
+        <strong>Tarefas externas vinculadas: {scheduledTaskCount} de {allSources.length}.</strong> Essas associações são opcionais e não determinam se a coleta automática principal está ativa. Confira o resultado da última coleta automática em cada fonte.
+      </div>
+      <section className="rounded-xl border border-slate-200 bg-white p-5">
+        <h2 className="font-semibold text-[#102B4E]">Recuperação direcionada de licitações — PNCP</h2>
+        <p className="mt-1 text-xs leading-5 text-slate-500">Pesquise publicações por CNPJ do órgão e intervalo de publicação. A operação consulta o PNCP, registra a sincronização e gera trilha de auditoria. Não garante que editais anulados ou fora dos filtros estejam abertos.</p>
+        <form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={event => {
+          event.preventDefault();
+          const cnpj = recoveryCnpj.replace(/\D/g, "");
+          if (cnpj.length !== 14 || recoveryFrom > recoveryTo) {
+            toast.error("Informe um CNPJ de 14 dígitos e um intervalo válido.");
+            return;
+          }
+          const from = recoveryFrom.replace(/-/g, "");
+          const to = recoveryTo.replace(/-/g, "");
+          setSourceConfirmation({
+            title: "Confirmar recuperação direcionada do PNCP",
+            description: `Órgão CNPJ ${cnpj}. Publicações de ${recoveryFrom} até ${recoveryTo}. Consulta restrita à modalidade 6 e até 3 páginas por intervalo. Esta operação pode demorar, consumir recursos e não garante cobertura integral nem que todas as oportunidades estejam abertas.`,
+            action: () => recover.mutate({ cnpj, publicationFrom: from, publicationTo: to, modalityCodes: [6], maxPages: 3 }),
+          });
+        }}>
+          <label className="text-xs font-medium text-slate-600">CNPJ do órgão
+            <input value={recoveryCnpj} onChange={e => setRecoveryCnpj(e.target.value)} inputMode="numeric" maxLength={18} required className="mt-1 block w-44 rounded-lg border px-3 py-2 text-sm" placeholder="14 dígitos" />
+          </label>
+          <label className="text-xs font-medium text-slate-600">Publicação inicial
+            <input type="date" value={recoveryFrom} onChange={e => setRecoveryFrom(e.target.value)} required className="mt-1 block rounded-lg border px-3 py-2 text-sm" />
+          </label>
+          <label className="text-xs font-medium text-slate-600">Publicação final
+            <input type="date" value={recoveryTo} onChange={e => setRecoveryTo(e.target.value)} required className="mt-1 block rounded-lg border px-3 py-2 text-sm" />
+          </label>
+          <button type="submit" disabled={recover.isPending} className="rounded-lg bg-[#102B4E] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{recover.isPending ? "Consultando PNCP…" : "Executar recuperação"}</button>
+        </form>
+        <p className="mt-3 text-xs text-slate-500">Preencha o CNPJ e o período desejado. Nenhum órgão ou intervalo é selecionado automaticamente.</p>
+      </section>
+      <section className="rounded-xl border border-slate-200 bg-white p-5">
+        <h2 className="font-semibold text-[#102B4E]">Fontes em avaliação — acesso administrativo</h2>
+        <p className="mt-1 text-sm text-slate-600">Candidatas para ampliar a cobertura nacional. Não estão integradas nem são exibidas no portal do cliente.</p>
+        {candidates.isLoading && <p className="mt-3 text-sm text-slate-500">Carregando candidatas…</p>}
+        {candidates.error && <p className="mt-3 text-sm text-rose-700">Não foi possível consultar as fontes em avaliação.</p>}
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          {candidates.data?.candidates.map(candidate => (
+            <article key={candidate.name} className="rounded-lg border border-slate-200 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-semibold text-[#102B4E]">{candidate.name}</h3>
+                <span className="rounded-full bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900">{candidate.status}</span>
+              </div>
+              <p className="mt-2 text-sm text-slate-700">{candidate.access}</p>
+              <p className="mt-1 text-xs text-slate-600">{candidate.notes}</p>
+              <p className="mt-2 text-xs text-slate-500">Prioridade: {candidate.priority}</p>
+              <div className="mt-2">
+              <a href={candidate.url} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-cyan-800 hover:underline">Consultar fonte <ExternalLink size={13}/></a>
+              {(candidate.name.includes("TCE-RS") || candidate.name.includes("Dados Abertos")) && <button type="button" disabled={candidateProbe.isPending} onClick={() => candidateProbe.mutate({ source: candidate.name.includes("TCE-RS") ? "tce-rs" : "dados-gov" })} className="mt-3 block rounded-lg border border-cyan-200 px-3 py-2 text-xs font-semibold text-cyan-900 hover:bg-cyan-50 disabled:opacity-50">Testar acesso ao catálogo</button>}
+              </div>
+            </article>
+          ))}
+        </div>
       </section>
     </>
   );
