@@ -72,7 +72,7 @@ const roleLabels: Record<string, string> = { superadmin: "Superadmin", admin: "A
 const sectionDescriptions: Record<Section, string> = {
   overview: "Resumo operacional, indicadores e situação dos módulos da plataforma.",
   customers: "Consulte contas, verificação de e-mail, papéis e sessões dos usuários.",
-  radar: "Piloto de descoberta de avisos oficiais, sem importação automática.",
+  radar: "Descoberta de oportunidades e publicação de registros confirmados no catálogo.",
   sources: "Acompanhe integrações ativas, fontes desativadas, agendamentos e execuções.",
   finance: "Consulte os registros financeiros disponíveis e identifique integrações pendentes.",
   permissions: "Entenda os papéis existentes e os limites de acesso aplicados no servidor.",
@@ -632,7 +632,7 @@ function RadarPilotPage() {
  </section>
  <section aria-labelledby="radar-candidates" className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
    <h2 id="radar-candidates" className="text-xl font-bold text-[#102B4E]">Candidatos classificados</h2>
-   <p className="mt-1 text-sm text-slate-600"><strong>Prazo publicado</strong> indica uma data localizada no aviso oficial. Não confirma que o recebimento continua aberto, nem que a oportunidade é inédita.</p>
+   <p className="mt-1 text-sm text-slate-600"><strong>Publicado</strong> significa que o Radar incluiu o aviso em Oportunidades. <strong>Prazo publicado</strong> indica só a data encontrada no aviso oficial.</p>
    {totals && <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
      {[
        ["Candidatos", totals.candidates],
