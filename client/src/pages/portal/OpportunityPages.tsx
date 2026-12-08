@@ -22,6 +22,8 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useMutationState, useQueryClient } from "@tanstack/react-query";
+import { getMutationKey, getQueryKey } from "@trpc/react-query";
 import { trpc } from "@/lib/trpc";
 import NotFound from "@/pages/NotFound";
 import { brazilGreeting, date, dateTime, money, Loading, ErrorState, OpportunityStatusBadges, statusLabel } from "./common";
@@ -384,6 +386,64 @@ export function SearchPanel({
   );
 }
 
+const favoriteMutationKey = getMutationKey(trpc.favorites.toggle);
+const opportunitySearchKey = getQueryKey(trpc.opportunities.search, undefined, "query");
+
+function useOpportunityFavorite() {
+  const queryClient = useQueryClient();
+  const utils = trpc.useUtils();
+  type SearchPage = NonNullable<ReturnType<typeof utils.opportunities.search.getData>>;
+  const pending = useMutationState({
+    filters: { mutationKey: favoriteMutationKey, exact: true, status: "pending" },
+    select: mutation => (mutation.state.variables as { opportunityId?: string } | undefined)?.opportunityId,
+  });
+  const toggle = trpc.favorites.toggle.useMutation({
+    onMutate: () => utils.auth.me.getData()?.id,
+    onSuccess: async ({ favorited }, { opportunityId }, userId) => {
+      const sameSession = () => userId != null && utils.auth.me.getData()?.id === userId;
+      if (!sameSession()) return;
+      const patchSearches = () => {
+        for (const query of queryClient.getQueryCache().findAll({ queryKey: opportunitySearchKey })) {
+          const page = queryClient.getQueryData<SearchPage>(query.queryKey);
+          if (!page?.items.some(item => item.id === opportunityId && item.isFavorite !== favorited)) continue;
+          queryClient.setQueryData<SearchPage>(query.queryKey, {
+            ...page,
+            items: page.items.map(item => item.id === opportunityId ? { ...item, isFavorite: favorited } : item),
+          }, { updatedAt: query.state.dataUpdatedAt });
+        }
+      };
+
+      // A filter change may already be fetching a new page. Let it finish; its
+      // snapshot can predate this mutation, so reconcile once without refetching.
+      const inFlight = queryClient.getQueryCache().findAll({ queryKey: opportunitySearchKey, fetchStatus: "fetching" })
+        .flatMap(query => query.promise ? [query.promise] : []);
+      patchSearches();
+      utils.opportunities.detail.setData({ id: opportunityId }, detail =>
+        detail ? { ...detail, isFavorite: favorited } : detail
+      );
+      void utils.favorites.list.invalidate();
+      void utils.opportunities.detail.invalidate({ id: opportunityId });
+      toast.success("Favoritos atualizados.");
+      if (inFlight.length) {
+        await Promise.allSettled(inFlight);
+        if (sameSession()) patchSearches();
+      }
+    },
+    onError: error => toast.error(error.message),
+  });
+  return {
+    isPending: (opportunityId: string) => pending.includes(opportunityId),
+    mutate: ({ opportunityId }: { opportunityId: string }) => {
+      if (!utils.auth.me.getData()?.id || queryClient.isMutating({
+        mutationKey: favoriteMutationKey,
+        exact: true,
+        predicate: mutation => (mutation.state.variables as { opportunityId?: string } | undefined)?.opportunityId === opportunityId,
+      })) return;
+      toggle.mutate({ opportunityId });
+    },
+  };
+}
+
 export function OpportunityList({
   items,
   loading,
@@ -401,15 +461,8 @@ export function OpportunityList({
   compact?: boolean;
   pagination?: { page: number; totalPages: number; total: number; onPageChange: (page: number) => void };
 }) {
-  const utils = trpc.useUtils();
-  const toggle = trpc.favorites.toggle.useMutation({
-    onSuccess: async () => {
-      await utils.favorites.list.invalidate();
-      await utils.opportunities.search.invalidate();
-      toast.success("Favoritos atualizados.");
-    },
-    onError: e => toast.error(e.message),
-  });
+  const toggle = useOpportunityFavorite();
+  const [isFavoritesPage] = useRoute("/app/favorites");
   if (loading) return <Loading label="Carregando oportunidades…" />;
   if (error) return <ErrorState message={error} onRetry={onRetry} />;
   if (!items.length)
@@ -468,12 +521,14 @@ export function OpportunityList({
             </div>
             <button
               aria-label="Alternar favorito"
-              className={`rounded-lg border p-2 ${item.isFavorite ? "border-rose-200 bg-rose-50 text-rose-600" : "border-slate-200 text-slate-500 hover:text-rose-600"}`}
+              aria-pressed={isFavoritesPage || item.isFavorite === true}
+              disabled={toggle.isPending(item.id)}
+              className={`rounded-lg border p-2 disabled:opacity-50 ${isFavoritesPage || item.isFavorite ? "border-rose-200 bg-rose-50 text-rose-600" : "border-slate-200 text-slate-500 hover:text-rose-600"}`}
               onClick={() => toggle.mutate({ opportunityId: item.id })}
             >
               <Heart
                 size={17}
-                fill={item.isFavorite ? "currentColor" : "none"}
+                fill={isFavoritesPage || item.isFavorite ? "currentColor" : "none"}
               />
             </button>
           </div>
@@ -561,15 +616,7 @@ export function OpportunityDetailPage() {
     { id: id ?? "" },
     { enabled: Boolean(id), retry: false }
   );
-  const utils = trpc.useUtils();
-  const favorite = trpc.favorites.toggle.useMutation({
-    onSuccess: async () => {
-      await utils.opportunities.detail.invalidate();
-      await utils.favorites.list.invalidate();
-      toast.success("Favoritos atualizados.");
-    },
-    onError: error => toast.error(error.message),
-  });
+  const favorite = useOpportunityFavorite();
   const editalAnalysis = trpc.opportunities.analyzeEdital.useMutation({
     onError: error => toast.error(error.message),
   });
@@ -613,7 +660,7 @@ export function OpportunityDetailPage() {
           </div>
           <button
             aria-pressed={item.isFavorite}
-            disabled={favorite.isPending}
+            disabled={favorite.isPending(item.id)}
             className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold disabled:opacity-50 ${item.isFavorite ? "border-rose-200 bg-rose-50 text-rose-700" : "text-slate-700"}`}
             onClick={() => favorite.mutate({ opportunityId: item.id })}
           >
