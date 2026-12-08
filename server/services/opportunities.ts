@@ -72,9 +72,9 @@ function rawRecord(opportunity: typeof opportunities.$inferSelect): Record<strin
 function presentOpportunity(opportunity: typeof opportunities.$inferSelect) {
   const raw = rawRecord(opportunity);
   const { rawData: _rawData, ...publicOpportunity } = opportunity;
-  const follow = opportunity.rawData?.pncpFollow as { statusVerified?: boolean; verifiedAt?: string; detailFailed?: boolean; documentsVerifiedAt?: string } | undefined;
+  const follow = opportunity.rawData?.pncpFollow as { statusVerified?: boolean; verifiedAt?: string; detailFailed?: boolean; documentsVerifiedAt?: string; lastDeadlineConfirmed?: boolean; lastStatusConfirmed?: boolean } | undefined;
   const tracking = opportunity.controlNumber && /^\d{14}-1-\d+\/\d{4}$/.test(opportunity.controlNumber)
-    ? { checkedAt: follow?.verifiedAt ?? null, detailFailed: follow?.detailFailed === true, documentsCheckedAt: follow?.documentsVerifiedAt ?? null }
+    ? { checkedAt: follow?.verifiedAt ?? null, detailFailed: follow?.detailFailed === true, documentsCheckedAt: follow?.documentsVerifiedAt ?? null, partial: !follow?.detailFailed && (follow?.lastDeadlineConfirmed === false || follow?.lastStatusConfirmed === false) }
     : null;
   return {
     ...publicOpportunity, tracking,

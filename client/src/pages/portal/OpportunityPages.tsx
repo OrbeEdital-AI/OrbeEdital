@@ -623,7 +623,7 @@ export function OpportunityDetailPage() {
         </div>
         {item.isFavorite && item.tracking && <div className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
           <p>Acompanhamento ativo. Mudanças confirmadas no PNCP aparecem na <Link href="/app/notifications" className="font-semibold text-cyan-800 underline">Central de notificações</Link>.</p>
-          <p className="mt-1 text-xs">{item.tracking.checkedAt ? `Última conferência do prazo e da situação no PNCP: ${dateTime(item.tracking.checkedAt)}.` : "Aguardando a primeira conferência automática no PNCP."}{item.tracking.detailFailed ? " A última tentativa não confirmou os dados; confira a fonte oficial." : ""}</p>
+          <p className="mt-1 text-xs">{item.tracking.checkedAt ? `Última consulta válida no PNCP: ${dateTime(item.tracking.checkedAt)}.` : "Aguardando a primeira conferência automática no PNCP."}{item.tracking.detailFailed ? " A última tentativa não confirmou os dados; confira a fonte oficial." : item.tracking.partial ? " A última consulta não trouxe todos os dados de prazo e situação." : ""}</p>
         </div>}
         <div className="mt-6 grid gap-4 border-t pt-5 sm:grid-cols-2 lg:grid-cols-4">
           {[

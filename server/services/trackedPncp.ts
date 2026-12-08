@@ -13,6 +13,10 @@ const object = (value: unknown): Json => value && typeof value === "object" && !
 const text = (value: unknown): string => typeof value === "string" ? value.trim() : "";
 const day = 86_400_000;
 export const TRACKED_DETAIL_FRESH_DAYS = 3;
+export const TRACKED_PNCP_DETAIL_TIMEOUT_MS = 36_000;
+export const TRACKED_PNCP_DOCUMENT_TIMEOUT_MS = 6_500;
+const TRACKED_PNCP_MAX_PER_RUN = 6;
+const TRACKED_PNCP_CONCURRENCY = 3;
 const brasilia = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" });
 
 // PNCP supplies local procurement times without an offset on this route.
@@ -106,14 +110,45 @@ export function trackedPncpChange(current: Pick<Opportunity, "proposalDeadline" 
   return { fresh, change };
 }
 
-async function json(url: string, fetcher: typeof fetch): Promise<unknown> {
+type ReadFailure = "timeout" | "network" | "invalid_payload" | "stale_revision" | `http_${number}`;
+type JsonResponse = { data: unknown; failure: null } | { data: null; failure: ReadFailure };
+type TimeoutSignal = (ms: number) => AbortSignal;
+
+async function json(url: string, fetcher: typeof fetch, timeout: AbortSignal, allowEmpty = false): Promise<JsonResponse> {
   try {
-    const resp = await fetcher(url, { headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(6500) });
-    if (resp.status === 204 && url.endsWith("/arquivos")) return [];
-    return resp.ok ? await resp.json() : null;
+    const resp = await fetcher(url, { headers: { Accept: "application/json" }, redirect: "error", signal: timeout });
+    if (resp.status === 204 && allowEmpty) return { data: [], failure: null };
+    if (!resp.ok) return { data: null, failure: `http_${resp.status}` };
+    try {
+      return { data: await resp.json(), failure: null };
+    } catch {
+      return { data: null, failure: timeout.aborted ? "timeout" : "invalid_payload" };
+    }
   } catch {
-    return null; // A failed request does not erase a deadline or document baseline.
+    return { data: null, failure: timeout.aborted ? "timeout" : "network" };
   }
+}
+
+export async function fetchTrackedPncp(
+  control: string,
+  fetcher: typeof fetch = fetch,
+  timeoutSignal: TimeoutSignal = ms => AbortSignal.timeout(ms),
+) {
+  const urls = trackedPncpUrls(control);
+  if (!urls) return null;
+  // The detail endpoint can take tens of seconds, even for a single known ID.
+  // The documents endpoint is independent and keeps its original budget.
+  const [detail, files] = await Promise.all([
+    json(urls.detail, fetcher, timeoutSignal(TRACKED_PNCP_DETAIL_TIMEOUT_MS)),
+    json(urls.documents, fetcher, timeoutSignal(TRACKED_PNCP_DOCUMENT_TIMEOUT_MS), true),
+  ]);
+  const snapshot = parseTrackedSnapshot(detail.data, control);
+  const documents = parseTrackedDocuments(files.data);
+  return {
+    snapshot, documents,
+    detailFailure: detail.failure ?? (!snapshot ? "invalid_payload" : null),
+    documentFailure: files.failure ?? (!documents ? "invalid_payload" : null),
+  };
 }
 
 export async function refreshTrackedPncp(limit = 6, fetcher: typeof fetch = fetch) {
@@ -126,34 +161,35 @@ export async function refreshTrackedPncp(limit = 6, fetcher: typeof fetch = fetc
       exists(db.select({ id: favorites.id }).from(favorites).where(eq(favorites.opportunityId, opportunities.id))),
     ))
     .orderBy(sql`coalesce(${opportunities.rawData}->'pncpFollow'->>'attemptedAt', '')`, opportunities.id)
-    .limit(Math.min(10, Math.max(1, limit)));
+    .limit(Math.min(TRACKED_PNCP_MAX_PER_RUN, Math.max(1, limit)));
   const observedAt = new Date().toISOString();
-  let checked = 0, documentChecks = 0, changed = 0, failed = 0;
-  // One wave of bounded requests. The rest of the scheduled job is unaffected by PNCP timeouts.
-  await Promise.all(rows.map(async row => {
-    const urls = trackedPncpUrls(row.controlNumber);
-    if (!urls || !row.controlNumber) return;
+  let checked = 0, deadlineChecks = 0, statusChecks = 0, documentChecks = 0, changed = 0, failed = 0;
+  const detailErrors: Partial<Record<ReadFailure, number>> = {};
+  const documentErrors: Partial<Record<ReadFailure, number>> = {};
+  async function checkOne(row: typeof rows[number]) {
+    if (!row.controlNumber) return;
     try {
-      const [detailPayload, documentPayload] = await Promise.all([json(urls.detail, fetcher), json(urls.documents, fetcher)]);
-      const observed = parseTrackedSnapshot(detailPayload, row.controlNumber);
-      const documents = parseTrackedDocuments(documentPayload);
+      const read = await fetchTrackedPncp(row.controlNumber, fetcher);
+      if (!read) return;
+      const { snapshot: observed, documents, detailFailure, documentFailure } = read;
       const result = await db.transaction(async tx => {
         const [current] = await tx.select().from(opportunities).where(eq(opportunities.id, row.id)).for("update");
         if (!current || current.controlNumber !== row.controlNumber) return;
         const watch = object(current.rawData?.pncpFollow);
         if (text(watch.attemptedAt) >= observedAt) return;
         const { fresh, change } = trackedPncpChange(current, observed, documents);
+        const detailReason = detailFailure ?? (!fresh ? "stale_revision" : null);
         // Allow documents-only success, but don't clear the previous valid baseline.
         const storedDocuments = new Map(
           (Array.isArray(watch.documents) ? watch.documents : []).map(d => [text(object(d).id), d] as const),
         );
         if (documents) for (const doc of documents) storedDocuments.set(doc.id, doc);
         const state = {
-          ...watch, attemptedAt: observedAt,
-          ...(fresh ? { verifiedAt: observedAt, detailFailed: false, revision: fresh.revision ?? watch.revision } : { detailFailed: true }),
+          ...watch, attemptedAt: observedAt, lastDeadlineConfirmed: !!fresh?.deadline, lastStatusConfirmed: !!fresh?.status,
+          ...(fresh ? { verifiedAt: observedAt, detailFailed: false, detailFailure: null, revision: fresh.revision ?? watch.revision } : { detailFailed: true, detailFailure: detailReason }),
           ...(fresh?.deadline ? { deadlineVerified: true } : {}),
           ...(fresh?.status ? { statusVerified: true } : {}),
-          ...(documents ? { documents: [...storedDocuments.values()].slice(-500), documentsVerifiedAt: observedAt, documentsFailed: false } : { documentsFailed: true }),
+          ...(documents ? { documents: [...storedDocuments.values()].slice(-500), documentsVerifiedAt: observedAt, documentsFailed: false, documentsFailure: null } : { documentsFailed: true, documentsFailure: documentFailure }),
         };
         await tx.update(opportunities).set({
           rawData: { ...current.rawData, pncpFollow: state },
@@ -170,15 +206,28 @@ export async function refreshTrackedPncp(limit = 6, fetcher: typeof fetch = fetc
             message: change.summary, href: `/app/opportunities/${row.id}`,
           })));
         }
-        return { detail: !!fresh, docs: !!documents, changed: !!change };
+        return {
+          detail: !!fresh, deadline: !!fresh?.deadline, status: !!fresh?.status, docs: !!documents,
+          changed: !!change, detailReason, documentFailure,
+        };
       });
-      if (result?.detail) checked++;
-      if (result?.docs) documentChecks++;
-      if (result?.changed) changed++;
-      if (!result?.detail && !result?.docs) failed++;
+      if (!result) return; // Record was superseded by another check or no longer exists.
+      if (result.detail) checked++;
+      if (result.deadline) deadlineChecks++;
+      if (result.status) statusChecks++;
+      if (result.docs) documentChecks++;
+      if (result.changed) changed++;
+      if (result.detailReason) detailErrors[result.detailReason] = (detailErrors[result.detailReason] ?? 0) + 1;
+      if (result.documentFailure) documentErrors[result.documentFailure] = (documentErrors[result.documentFailure] ?? 0) + 1;
+      if (!result.detail && !result.docs) failed++;
     } catch {
       failed++;
     }
-  }));
-  return { scanned: rows.length, checked, documentChecks, changed, failed };
+  }
+  // Two waves at most: up to 72 s for PNCP requests, within the existing
+  // scheduled endpoint budget and independent of the main collection.
+  for (let i = 0; i < rows.length; i += TRACKED_PNCP_CONCURRENCY) {
+    await Promise.all(rows.slice(i, i + TRACKED_PNCP_CONCURRENCY).map(checkOne));
+  }
+  return { scanned: rows.length, checked, deadlineChecks, statusChecks, documentChecks, changed, failed, detailErrors, documentErrors };
 }
