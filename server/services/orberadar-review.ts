@@ -15,7 +15,7 @@ export async function listRadarReview() {
       left join lateral (select payload,extracted_at from orberadar_private.observations where candidate_id=c.id order by extracted_at desc limit 1) o on true
       left join lateral (select deadline from orberadar_private.review_events where candidate_id=c.id order by created_at desc limit 1) v on true
       left join public.opportunities p on p.id = case
-        when c.source='amm-mt'
+        when c.source in ('amm-mt','licitasystem-formoso','licitasystem-cabeceira-grande','licitasystem-convales')
           and o.payload->'radarPublication'->>'status' in ('published','already_present')
           and o.payload->'radarPublication'->>'opportunityId' ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
           then (o.payload->'radarPublication'->>'opportunityId')::uuid
