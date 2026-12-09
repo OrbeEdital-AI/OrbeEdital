@@ -144,20 +144,17 @@ export function OrbeAIPage() {
           setLocalMessages(current => [...current, { role: "assistant", content: "Diga o produto, serviço ou assunto que deseja localizar. Exemplo: encontre licitações de material hospitalar em PE." }]);
           return;
         }
-        const result = await trpcUtils.client.orbeAi.searchBase.mutate({ query, page: 1 }, { signal: controller.signal });
+        const result = await trpcUtils.client.orbeAi.searchBase.mutate({
+          query, page: 1, conversation: { id: conversationId, message },
+        }, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        const summary = result.items.map((item, index) =>
-          `${index + 1}. ${item.title} — ${item.municipality ?? "Município não informado"}/${item.state ?? "UF não informada"}; valor: ${currency(item.estimatedValue)}; prazo: ${dateLabel(item.proposalDeadline)}; fonte: ${item.sourceName}; modalidade: ${item.modality ?? "não informada"}; órgão: ${item.agencyName ?? "não informado"}; link OrbeEdital: ${window.location.origin}/app/opportunities/${item.id}; fonte oficial: ${item.sourceUrl ?? "não informada"}`
-        ).join("\n");
-        const toolResult = result.total
-          ? `Busca estrita realizada na base sincronizada do OrbeEdital para a expressão exata "${query}" no objeto ou em um item individual do edital. Foram encontrados ${result.total} registros abertos com a expressão; exibindo ${result.items.length}. Não trate como compatível qualquer item que não contenha a expressão pesquisada.\n${summary}\nA base reflete as últimas sincronizações concluídas; não representa consulta em tempo real a todos os portais.`
-          : `Busca estrita realizada na base sincronizada do OrbeEdital para a expressão exata "${query}". Nenhuma oportunidade aberta contém essa expressão no objeto ou em um item individual. Não sugira editais vagamente relacionados como se fossem correspondências; ofereça ampliar a busca apenas com autorização do usuário.`;
+        const [refreshed] = await Promise.all([history.refetch(), conversations.refetch()]);
         if (controller.signal.aborted) return;
-        await persistToolResult(toolResult, message);
-        if (controller.signal.aborted) return;
-        setLocalMessages(current => [...current, { role: "assistant", content: result.total
-          ? `Consultei a base de oportunidades do OrbeEdital e encontrei ${result.total} registros contendo a expressão pesquisada. Mostrei até ${result.items.length} resultados iniciais, com fonte, prazo e link para conferência. A consulta usa os dados da última sincronização concluída, não uma busca ao vivo em todos os portais.`
-          : "Consultei a base sincronizada e não encontrei oportunidades abertas com esses termos. Tente uma expressão mais curta ou amplie a busca." }]);
+        if (refreshed.data?.some(item => item.role === "assistant" && item.content === result.reply)) {
+          setLocalMessages([]);
+        } else if (result.reply) {
+          setLocalMessages(current => [...current, { role: "assistant", content: result.reply! }]);
+        }
       } else if (asksRadar) {
         const result = await trpcUtils.client.orbeAi.radar.mutate(undefined, { signal: controller.signal });
         if (controller.signal.aborted) return;

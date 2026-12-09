@@ -8,6 +8,7 @@ import {
 import { getDb } from "./db";
 import { getPlanUsageSummary } from "./services/planLimits";
 import { searchOpportunities } from "./services/opportunities";
+import { formatOrbeAiSearchReply } from "./services/orbeAiSearchReply";
 import { router, protectedProcedure, superadminProcedure } from "./_core/trpc";
 
 const OPEN_STATUSES = ["published", "receiving_proposals", "open", "in_progress"];
@@ -55,54 +56,91 @@ function learnedInterestTerms(rows: Array<{ title: string; description: string |
     .map(([term]) => term);
 }
 
+async function ensureOrbeChatAllowance(db: ReturnType<typeof getDb>, userId: string) {
+  const dayStart = new Date();
+  dayStart.setHours(0, 0, 0, 0);
+  const [dailyUsage] = await db.select({ total: count() }).from(auditLogs).where(and(
+    eq(auditLogs.actorUserId, userId),
+    eq(auditLogs.action, "orbe_ai.chat.message"),
+    gte(auditLogs.createdAt, dayStart),
+  ));
+  if ((dailyUsage?.total ?? 0) >= 60) {
+    throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Você atingiu o limite diário de mensagens da Orbe IA. Tente novamente amanhã." });
+  }
+}
+
 export const orbeAiRouter = router({
   searchBase: protectedProcedure
     .input(z.object({
       query: z.string().trim().min(2).max(160),
       page: z.number().int().min(1).max(4).default(1),
+      conversation: z.object({
+        id: z.string().uuid(),
+        message: z.string().trim().min(1).max(3000),
+      }).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
-      const planSummary = await getPlanUsageSummary(ctx.user.id);
+      const userId = ctx.user?.id;
+      if (!userId) throw new TRPCError({ code: "UNAUTHORIZED" });
+      const planSummary = await getPlanUsageSummary(userId);
       if (!planSummary.hasSubscription || planSummary.plan?.code !== "profissional") {
         throw new TRPCError({ code: "FORBIDDEN", message: "A busca assistida da Orbe IA é exclusiva do plano Profissional." });
+      }
+      const db = getDb();
+      let companyId: string | undefined;
+      if (input.conversation) {
+        await ensureOrbeChatAllowance(db, userId);
+        const [membership] = await db.select({ companyId: companyMembers.companyId })
+          .from(companyMembers).where(eq(companyMembers.userId, userId)).limit(1);
+        if (!membership) throw new TRPCError({ code: "NOT_FOUND", message: "Não encontramos uma empresa vinculada à sua conta." });
+        companyId = membership.companyId;
       }
       const result = await searchOpportunities({
         query: `"${input.query.replace(/^["“]|["”]$/g, "")}"`,
         onlyOpen: true,
         page: input.page,
-      }, ctx.user.id);
-      await getDb().insert(auditLogs).values({
-        actorUserId: ctx.user.id,
-        action: "orbe_ai.search.executed",
-        entityType: "orbe_ai_search",
-        details: {
-          query: input.query,
-          total: result.total,
-          returned: result.items.length,
-          page: result.page,
-          source: "synced_database",
-          matchingMode: "exact_phrase_same_notice_or_item",
-        },
+      }, userId);
+      const items = result.items.slice(0, 12).map(item => ({
+        id: item.id,
+        title: item.title,
+        municipality: item.municipality,
+        state: item.state,
+        estimatedValue: item.estimatedValue,
+        proposalDeadline: item.proposalDeadline,
+        sourceName: item.sourceName,
+        sourceUrl: item.sourceUrl,
+        modality: item.modality,
+        agencyName: item.agencyName,
+      }));
+      const reply = input.conversation ? formatOrbeAiSearchReply(input.query, result.total, items) : null;
+      await db.transaction(async tx => {
+        await tx.insert(auditLogs).values({
+          actorUserId: userId,
+          action: "orbe_ai.search.executed",
+          entityType: "orbe_ai_search",
+          details: {
+            query: input.query,
+            total: result.total,
+            returned: items.length,
+            page: result.page,
+            source: "synced_database",
+            matchingMode: "exact_phrase_same_notice_or_item",
+          },
+        });
+        if (input.conversation && reply !== null) {
+          const shared = {
+            actorUserId: userId, companyId, action: "orbe_ai.chat.message",
+            entityType: "orbe_ai_conversation", entityId: input.conversation.id,
+          };
+          const now = Date.now();
+          await tx.insert(auditLogs).values([
+            { ...shared, createdAt: new Date(now), details: { role: "user", content: input.conversation.message } },
+            { ...shared, createdAt: new Date(now + 1), details: { role: "assistant", content: reply, source: "synced_database" } },
+          ]);
+        }
       });
-      return {
-        query: input.query,
-        matchingMode: "exact_phrase_same_notice_or_item" as const,
-        total: result.total,
-        page: result.page,
-        pageSize: result.pageSize,
-        items: result.items.slice(0, 12).map(item => ({
-          id: item.id,
-          title: item.title,
-          municipality: item.municipality,
-          state: item.state,
-          estimatedValue: item.estimatedValue,
-          proposalDeadline: item.proposalDeadline,
-          sourceName: item.sourceName,
-          sourceUrl: item.sourceUrl,
-          modality: item.modality,
-          agencyName: item.agencyName,
-        })),
-      };
+      return { query: input.query, matchingMode: "exact_phrase_same_notice_or_item" as const,
+        total: result.total, page: result.page, pageSize: result.pageSize, items, reply };
     }),
 
   radar: protectedProcedure.mutation(async ({ ctx }) => {
@@ -366,9 +404,9 @@ export const orbeAiRouter = router({
           eq(auditLogs.action, "orbe_ai.chat.message"),
           eq(auditLogs.entityId, input.conversationId),
         ))
-        .orderBy(asc(auditLogs.createdAt))
+        .orderBy(desc(auditLogs.createdAt))
         .limit(60);
-      return rows.map(row => ({
+      return rows.reverse().map(row => ({
         id: row.id,
         createdAt: row.createdAt,
         role: row.details.role === "assistant" ? "assistant" as const : "user" as const,
@@ -388,17 +426,7 @@ export const orbeAiRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: "O chat da Orbe IA é exclusivo do plano Profissional." });
       }
       const db = getDb();
-      const dayStart = new Date();
-      dayStart.setHours(0, 0, 0, 0);
-      const [dailyUsage] = await db.select({ total: count() }).from(auditLogs)
-        .where(and(
-          eq(auditLogs.actorUserId, ctx.user.id),
-          eq(auditLogs.action, "orbe_ai.chat.message"),
-          gte(auditLogs.createdAt, dayStart),
-        ));
-      if ((dailyUsage?.total ?? 0) >= 60) {
-        throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Você atingiu o limite diário de mensagens da Orbe IA. Tente novamente amanhã." });
-      }
+      await ensureOrbeChatAllowance(db, ctx.user!.id);
       const [membership] = await db.select({
         companyId: companyMembers.companyId,
         company: companies,

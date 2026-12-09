@@ -11,7 +11,9 @@ function chatUrl(value: string) {
     const url = new URL(value, currentOrigin);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
     const local = url.origin === SITE || url.origin === currentOrigin;
-    return { href: url.href, opportunity: local && opportunityPath.test(url.pathname) };
+    const opportunityDetail = local && url.pathname.startsWith("/app/opportunities/");
+    if (opportunityDetail && !opportunityPath.test(url.pathname)) return null;
+    return { href: url.href, opportunity: opportunityDetail };
   } catch {
     return null;
   }
