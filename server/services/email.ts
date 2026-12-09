@@ -175,7 +175,7 @@ async function sendResendEmail(message: TransactionalEmail): Promise<void> {
   }
 }
 
-async function sendTransactionalEmail(message: TransactionalEmail): Promise<void> {
+export async function sendTransactionalEmail(message: TransactionalEmail): Promise<void> {
   const provider = selectedEmailProvider();
   getPublicOrigin();
   if (provider === "gmail_smtp") return sendGmailSmtpEmail(message);

@@ -12,6 +12,7 @@ import { syncConnector } from "./ingestion";
 import { buildPncpRetryPlan, collectScheduledPncp, type PncpRetryPlan } from "./pncpScheduled";
 import { authenticatedPncpRetry, claimPncpRetry, queuePncpRetry } from "./pncpRetryDispatch";
 import { refreshTrackedPncp } from "./trackedPncp";
+import { runRadarEmailPilot } from "./radarEmailPilot";
 import { dispatchDeadlineNotifications } from "./deadlineNotifications";
 
 const COOKIE_NAME = "app_session_id";
@@ -221,6 +222,11 @@ export async function handleScheduledSync(req: Request) {
       await queuePncpRetry(retryPlan).catch(async () => {
         await getDb().insert(auditLogs).values({ action: "source.schedule.pncp.retry_enqueue_failed", entityType: "connector", entityId: "pncp" }).catch(() => undefined);
       });
+    }
+    if (process.env.ORBE_RADAR_EMAIL_PILOT_MODE && performance.now()-mainStarted < 120_000) {
+      waitUntil(runRadarEmailPilot(runs).then(result => {
+        console.info("[radar-email-pilot]", result.status);
+      }).catch(() => console.error("[radar-email-pilot] failed")));
     }
     return { status: "synchronized" as const, scheduler: "supabase_cron", runs, notifications: notificationSummary };
   }
