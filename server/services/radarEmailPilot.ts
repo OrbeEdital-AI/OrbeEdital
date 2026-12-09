@@ -11,6 +11,7 @@ const ZONE = "America/Sao_Paulo";
 const PILOT_DIGEST = "1e961293f90b2bdf7658c2e075b7cea0093f2ae8d3b38d78c65f3b0287959ae0";
 const ENTITY = "radar_email_pilot";
 const RESERVED = "orbe_ai.radar_email.reserved";
+const ROUND_RESERVED = "orbe_ai.radar_email.round_reserved";
 const CONTROL = /^(\d{14})-1-(\d{6,})\/(\d{4})$/;
 const MAIN_SOURCES = ["pncp","compras.gov.br"];
 export const isPilotEmail = (email: string) => createHash("sha256").update(email.trim().toLowerCase()).digest("hex") === PILOT_DIGEST;
@@ -57,6 +58,7 @@ type Match = {control: string; title: string; agency: string | null; municipalit
 const esc = (value:string) => value.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));
 const hour = (date:Date) => Number(new Intl.DateTimeFormat("en-GB",{timeZone:ZONE,hour:"2-digit",hourCycle:"h23"}).format(date));
 const dayKey = (date:Date) => new Intl.DateTimeFormat("sv-SE",{timeZone:ZONE,year:"numeric",month:"2-digit",day:"2-digit"}).format(date);
+export const roundKey = (date:Date) => `${dayKey(date)}T${String(hour(date)).padStart(2,"0")}`;
 const deadlineText = (date:Date) => new Intl.DateTimeFormat("pt-BR",{timeZone:ZONE,dateStyle:"short",timeStyle:"short"}).format(date);
 export function messageFor(matches: Match[], now: Date, daily: boolean) {
   const count = matches.length;
@@ -67,17 +69,19 @@ export function messageFor(matches: Match[], now: Date, daily: boolean) {
   const intro = "Selecionamos oportunidades com itens que correspondem ao perfil da sua empresa.";
   const footer = "A correspondência de um item não garante habilitação. Confirme o objeto completo, o prazo e as condições no edital oficial.";
   const scope = "Esta seleção não representa todos os editais disponíveis. Mensagem do piloto do Radar Profissional.";
-  const cards = matches.map(match => {
+  const cards = [...matches].sort((a,b)=>+a.deadline-+b.deadline).map(match => {
     const location = [match.municipality,match.state].filter(Boolean).join("/");
     const buyer = [match.agency,location].filter(Boolean).join(" · ");
     const itemLabel = match.evidence.itemNumber ? `Item ${match.evidence.itemNumber}` : "Item correspondente";
     const deadline = `${deadlineText(match.deadline)} (Brasília)`;
+    const urgent = +match.deadline > +now && +match.deadline - +now <= DAY;
     const url = officialLink(match.control);
     return {
-      text: [match.title,buyer,`Prazo para propostas: ${deadline}`,`${itemLabel}: ${match.evidence.description}`,url ? `Consultar edital no PNCP: ${url}` : ""].filter(Boolean).join("\n"),
+      text: [urgent ? "ENCERRA EM ATÉ 24 HORAS" : "",match.title,buyer,`Prazo para propostas: ${deadline}`,`${itemLabel}: ${match.evidence.description}`,url ? `Consultar edital no PNCP: ${url}` : ""].filter(Boolean).join("\n"),
       html: `<tr><td style="padding:0 0 16px">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #dbe4ef;border-radius:12px">
           <tr><td style="padding:20px;overflow-wrap:anywhere">
+            ${urgent ? `<p style="color:#8f310c;font-size:12px;font-weight:bold;margin:0 0 8px">ENCERRA EM ATÉ 24 HORAS</p>` : ""}
             <h2 style="font-size:17px;line-height:1.45;color:#102b4e;margin:0 0 8px">${esc(match.title)}</h2>
             ${buyer ? `<p style="font-size:14px;color:#42556e;margin:0 0 16px">${esc(buyer)}</p>` : ""}
             <p style="background:#eef5ff;border-left:3px solid #235fa8;padding:10px 12px;font-size:14px;line-height:1.5;margin:0 0 16px;color:#153b68"><strong>Prazo para propostas</strong><br>${esc(deadline)}</p>
@@ -172,8 +176,8 @@ export async function runRadarEmailPilot(runs: Array<Record<string,unknown>>, no
   const userId = process.env.ORBE_RADAR_EMAIL_PILOT_USER_ID;
   if ((mode!=="dry-run" && mode!=="send") || !userId || !/^[a-f0-9-]{36}$/i.test(userId) || process.env.VERCEL_ENV !== "production") return {status:"disabled"};
   if (!eligibleRound(runs)) return {status:"partial_collection"};
-  const daily = hour(now)===9;
-  const result = await pilotMatches(userId,now,daily);
+  const round = roundKey(now);
+  const result = await pilotMatches(userId,now,true);
   if (!result) return {status:"restricted"};
   const {owner,matches}=result;
   if (mode==="dry-run" || !matches.length) return {status:mode==="dry-run"?"dry_run":"no_matches",matches:matches.length};
@@ -182,6 +186,10 @@ export async function runRadarEmailPilot(runs: Array<Record<string,unknown>>, no
   // duplicate mail if a concurrent cron runs or provider acceptance is ambiguous.
   const selected = await db.transaction(async tx=>{
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${ENTITY}),hashtext(${owner.id}))`);
+    const [roundAlreadyClaimed] = await tx.select({id:auditLogs.id}).from(auditLogs).where(and(
+      eq(auditLogs.actorUserId,owner.id),eq(auditLogs.action,ROUND_RESERVED),
+      eq(auditLogs.entityType,ENTITY),eq(auditLogs.entityId,round))).limit(1);
+    if (roundAlreadyClaimed) return [];
     const seen=await tx.select({control:auditLogs.entityId}).from(auditLogs).where(and(
       eq(auditLogs.actorUserId,owner.id),inArray(auditLogs.action,[RESERVED,"orbe_ai.radar_email.test_professional_layout.accepted"]),
       eq(auditLogs.entityType,ENTITY),inArray(auditLogs.entityId,matches.map(m=>m.control))));
@@ -192,13 +200,14 @@ export async function runRadarEmailPilot(runs: Array<Record<string,unknown>>, no
       if (fresh.size===8) break;
     }
     const batch = [...fresh.values()];
-    if(batch.length) await tx.insert(auditLogs).values(batch.map(m=>({
-      actorUserId:owner.id,companyId:owner.companyId,action:RESERVED,entityType:ENTITY,entityId:m.control,
-    })));
+    if(batch.length) await tx.insert(auditLogs).values([
+      {actorUserId:owner.id,companyId:owner.companyId,action:ROUND_RESERVED,entityType:ENTITY,entityId:round},
+      ...batch.map(m=>({actorUserId:owner.id,companyId:owner.companyId,action:RESERVED,entityType:ENTITY,entityId:m.control})),
+    ]);
     return batch;
   });
   if (!selected.length) return {status:"already_reserved"};
-  const message=messageFor(selected,now,daily);
+  const message=messageFor(selected,now,true);
   try {
     await sendTransactionalEmail({to:owner.email,...message});
   } catch {

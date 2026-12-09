@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { eligibleRound, isPilotEmail, itemEvidence, messageFor, officialLink, profileTerms, proposalWindow, runRadarEmailPilot } from "./radarEmailPilot";
+import { eligibleRound, isPilotEmail, itemEvidence, messageFor, officialLink, profileTerms, proposalWindow, roundKey, runRadarEmailPilot } from "./radarEmailPilot";
 const complete=[{source:"compras.gov.br",status:"completed"},{source:"pncp",status:"completed"}];
 const now=new Date("2026-12-09T12:00:00Z");
 afterEach(()=>vi.unstubAllEnvs());
@@ -54,5 +54,17 @@ describe("Radar Profissional: piloto",()=>{
    expect(result.html).toContain("Consultar edital no PNCP");
    expect(result.html).toContain('name="viewport"');
    expect(result.text).toContain(url);
+ });
+ it("sorts urgent notices first and includes notices with later deadlines in a round summary",()=>{
+   const a="28576080000147-1-000227/2026",b="28576080000147-1-000228/2026";
+   const base={agency:null,municipality:null,state:null,evidence:{itemNumber:"1",term:"cabine acustica",description:"Cabine acústica"}};
+   const result=messageFor([{...base,control:a,url:officialLink(a)!,title:"Prazo mais longo",deadline:new Date("2026-12-15T12:00:00Z")},
+      {...base,control:b,url:officialLink(b)!,title:"Prazo urgente",deadline:new Date("2026-12-10T10:00:00Z")}],now,true);
+   expect(result.subject).toContain("2 oportunidades compatíveis");
+   expect(result.text.indexOf("Prazo urgente")).toBeLessThan(result.text.indexOf("Prazo mais longo"));
+   expect(result.html.match(/ENCERRA EM ATÉ 24 HORAS/g)).toHaveLength(1);
+   expect(roundKey(new Date("2026-12-09T18:00:00Z"))).toBe("2026-12-09T15");
+   expect(roundKey(new Date("2026-12-09T18:03:00Z"))).toBe("2026-12-09T15");
+   expect(roundKey(new Date("2026-12-10T00:00:00Z"))).toBe("2026-12-09T21");
  });
 });
