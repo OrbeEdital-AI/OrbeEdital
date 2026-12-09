@@ -28,6 +28,15 @@ for (const url of urls) {
 assert.equal(titles.size,urls.length);
 assert.equal(descriptions.size,urls.length);
 const home = await read("index.html");
+const icon = all(parse(home)).filter(x=>x.tagName==="link" && attrs(x).rel==="icon");
+assert.equal(icon.length,1);
+assert.equal(attrs(icon[0]).href,"/favicon-96x96.png");
+assert.equal(attrs(icon[0]).sizes,"96x96");
+assert.equal(attrs(icon[0]).type,"image/png");
+const png = await readFile("dist/public/favicon-96x96.png");
+assert.equal(png.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
+assert.equal(png.subarray(12,16).toString(),"IHDR");
+assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[96,96]);
 assert.match(home,/href="\/guias\/como-encontrar-licitacoes-abertas"/);
 assert.match(home,/href="\/guias\/como-acompanhar-editais-do-pncp"/);
 assert.match(home,/href="\/login"/);
