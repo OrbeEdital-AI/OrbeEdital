@@ -52,6 +52,7 @@ import {
   getFavoriteChanges,
   getRecommendedOpportunities,
   getOpportunityDetail,
+  getOpportunityOfficialHistory,
   listFavorites,
   listSavedSearches,
   saveSearch,
@@ -251,6 +252,11 @@ export const appRouter = router({
     }),
     detail: protectedProcedure.input(z.object({ id: z.string().uuid() })).query(async ({ input, ctx }) => {
       const result = await getOpportunityDetail(input.id, ctx.user.id);
+      if (!result) throw new TRPCError({ code: "NOT_FOUND", message: "A oportunidade não foi encontrada." });
+      return result;
+    }),
+    officialHistory: protectedProcedure.input(z.object({ id: z.string().uuid() })).query(async ({ input }) => {
+      const result = await getOpportunityOfficialHistory(input.id);
       if (!result) throw new TRPCError({ code: "NOT_FOUND", message: "A oportunidade não foi encontrada." });
       return result;
     }),

@@ -17,7 +17,7 @@ import {
 import { getDb } from "../db";
 import { buildPncpDetailUrl, hasDeadlineExtension, normalizeProcurementStatus } from "../connectors/presentation";
 import { indexOpportunityItems } from "./pncpItemIndex";
-import { buildPncpHistoryUrl, fetchPncpHistory } from "./pncpHistory";
+import { buildPncpHistoryPublicUrl, fetchPncpHistory } from "./pncpHistory";
 
 export type OpportunityFilters = {
   query?: string;
@@ -212,14 +212,11 @@ export async function getOpportunityDetail(id: string, userId: string) {
     controlNumber: row.opportunity.controlNumber,
     rawData: row.opportunity.rawData,
   };
-  const pncpBacked = row.sourceCode === "pncp"
-    || row.opportunity.sourceUrl?.startsWith("https://pncp.gov.br/app/editais/") === true
-    || buildPncpHistoryUrl(pncpHistoryInput) !== null;
-  const [storedItems, history, saved, pncpHistory] = await Promise.all([
+  const pncpHistoryUrl = buildPncpHistoryPublicUrl(pncpHistoryInput);
+  const [storedItems, history, saved] = await Promise.all([
     db.select().from(opportunityItems).where(eq(opportunityItems.opportunityId, id)),
     db.select().from(opportunityHistory).where(eq(opportunityHistory.opportunityId, id)).orderBy(desc(opportunityHistory.happenedAt)).limit(30),
     db.select({ id: favorites.id }).from(favorites).where(and(eq(favorites.userId, userId), eq(favorites.opportunityId, id))).limit(1),
-    pncpBacked ? fetchPncpHistory(pncpHistoryInput).catch(() => null) : Promise.resolve(undefined),
   ]);
   let items = storedItems;
   if (!items.length) {
@@ -236,7 +233,16 @@ export async function getOpportunityDetail(id: string, userId: string) {
       // Preserve the rest of the detail page if the upstream item API is unavailable.
     }
   }
-  return { ...presentOpportunity(row.opportunity), sourceName: row.sourceName, sourceCode: row.sourceCode, isFavorite: saved.length > 0, items, history, pncpHistory };
+  return { ...presentOpportunity(row.opportunity), sourceName: row.sourceName, sourceCode: row.sourceCode, isFavorite: saved.length > 0, items, history, pncpHistoryUrl };
+}
+
+export async function getOpportunityOfficialHistory(id: string) {
+  const db = getDb();
+  const [input] = await db.select({
+    agencyCnpj: opportunities.agencyCnpj, year: opportunities.year,
+    controlNumber: opportunities.controlNumber, rawData: opportunities.rawData,
+  }).from(opportunities).where(eq(opportunities.id, id)).limit(1);
+  return input ? fetchPncpHistory(input) : null;
 }
 
 export async function listFavorites(userId: string) {

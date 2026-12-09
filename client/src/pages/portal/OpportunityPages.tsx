@@ -636,6 +636,10 @@ export function OpportunityDetailPage() {
     { id: id ?? "" },
     { enabled: Boolean(id), retry: false }
   );
+  const officialHistory = trpc.opportunities.officialHistory.useQuery(
+    { id: id ?? "" },
+    { enabled: Boolean(id && query.data?.pncpHistoryUrl), retry: false, staleTime: 60_000, refetchOnWindowFocus: false }
+  );
   const favorite = useOpportunityFavorite();
   const editalAnalysis = trpc.opportunities.analyzeEdital.useMutation({
     onError: error => toast.error(error.message),
@@ -651,9 +655,13 @@ export function OpportunityDetailPage() {
       />
     );
   const item = query.data!;
-  const pncpHistory = item.pncpHistory;
-  const isPncpHistory = pncpHistory !== undefined;
-  const historyEntries = isPncpHistory ? (pncpHistory ?? []) : item.history;
+  const isPncpHistory = Boolean(item.pncpHistoryUrl);
+  const pncpHistory = officialHistory.data?.events ?? [];
+  const officialStatus = officialHistory.data?.status;
+  const officialLoading = isPncpHistory && officialHistory.isFetching;
+  const officialUnavailable = isPncpHistory && !officialLoading && (officialHistory.isError || officialStatus === "unavailable");
+  const showLocal = !isPncpHistory || (!pncpHistory.length && (officialLoading || officialUnavailable));
+  const historyEntries = showLocal ? item.history : pncpHistory;
   const currentItemsPage = Math.min(itemsPage, Math.max(1, Math.ceil(item.items.length / itemsPageSize)));
   const currentHistoryPage = Math.min(historyPage, Math.max(1, Math.ceil(historyEntries.length / historyPageSize)));
   return (
@@ -926,11 +934,20 @@ export function OpportunityDetailPage() {
       <section className="rounded-xl border border-slate-200 bg-white p-5">
         <h3 className="font-semibold text-[#102B4E]">Histórico de atualizações</h3>
         <p className="mt-1 text-xs text-slate-500">{isPncpHistory ? "Eventos oficiais registrados no PNCP." : "Alterações registradas para esta oportunidade."}</p>
-        {isPncpHistory ? pncpHistory === null ? (
-          <p className="mt-3 text-sm text-amber-800" role="status">
-            Não foi possível carregar o histórico oficial do PNCP agora. Consulte o edital na fonte oficial e tente novamente mais tarde.
-          </p>
-        ) : pncpHistory.length ? (
+        {officialLoading && <p className="mt-3 text-sm text-slate-500" role="status">Consultando o histórico oficial no PNCP…</p>}
+        {(officialUnavailable || officialStatus === "partial") && (
+          <div className="mt-3 flex flex-wrap items-center gap-3 text-sm" role="status">
+            <p className="text-amber-800">{officialStatus === "partial" ? "Histórico oficial parcial. Nem todos os eventos puderam ser carregados." : "O histórico oficial do PNCP está indisponível nesta consulta."}</p>
+            <button type="button" onClick={() => void officialHistory.refetch()} disabled={officialLoading}
+              className="font-medium text-cyan-800 underline disabled:opacity-50">Tentar novamente</button>
+            {item.pncpHistoryUrl && <a href={item.pncpHistoryUrl} target="_blank" rel="noreferrer"
+              className="font-medium text-cyan-800 underline">Abrir edital no PNCP</a>}
+          </div>
+        )}
+        {showLocal && isPncpHistory && item.history.length > 0 && (
+          <p className="mt-3 text-xs font-semibold text-slate-600">Registros do OrbeEdital, não o histórico oficial do PNCP.</p>
+        )}
+        {!showLocal && pncpHistory.length > 0 ? (
           <div className="mt-4 overflow-x-auto">
             <table className="w-full min-w-[680px] border-collapse text-left text-sm">
               <thead>
@@ -953,9 +970,9 @@ export function OpportunityDetailPage() {
               </tbody>
             </table>
           </div>
-        ) : (
-          <p className="mt-3 text-sm text-slate-500">O PNCP ainda não registrou eventos para esta contratação.</p>
-        ) : item.history.length ? (
+        ) : !showLocal && officialStatus === "available" && !officialLoading ? (
+          <p className="mt-3 text-sm text-slate-500">O PNCP retornou um histórico sem eventos para esta contratação.</p>
+        ) : showLocal && item.history.length ? (
           <ul className="mt-4 space-y-3">
             {item.history.slice((currentHistoryPage - 1) * historyPageSize, currentHistoryPage * historyPageSize).map((event: any) => {
               const previousValues = event.previousValues ?? {};
@@ -1015,11 +1032,11 @@ export function OpportunityDetailPage() {
               );
             })}
           </ul>
-        ) : (
+        ) : !isPncpHistory ? (
           <p className="mt-3 text-sm text-slate-500">
             Ainda não há histórico de alterações para esta oportunidade.
           </p>
-        )}
+        ) : null}
         {historyEntries.length > 0 && <DetailPagination total={historyEntries.length} page={currentHistoryPage} pageSize={historyPageSize} onPageChange={setHistoryPage} onPageSizeChange={size => { setHistoryPageSize(size); setHistoryPage(1); }} noun="eventos" />}
       </section>
     </div>

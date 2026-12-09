@@ -16,7 +16,14 @@ export type PncpHistoryInput = {
 };
 
 const PAGE_SIZE = 100;
-const MAX_HISTORY_PAGES = 20;
+const MAX_HISTORY_PAGES = 4;
+const HISTORY_BUDGET_MS = 22_000;
+const HISTORY_PAGE_TIMEOUT_MS = 14_000;
+
+export type PncpHistoryResult = {
+  status: "available" | "partial" | "unavailable";
+  events: PncpHistoryEvent[];
+};
 const PNCP_API = "https://pncp.gov.br/api/pncp/v1";
 
 function asRecord(value: unknown): JsonRecord {
@@ -39,11 +46,11 @@ function procurementIdentity(input: PncpHistoryInput) {
   const cnpjCandidate = input.agencyCnpj ?? text(raw.orgaoEntidadeCnpj) ?? text(asRecord(raw.orgaoEntidade).cnpj);
   const cnpj = cnpjCandidate?.replace(/\D/g, "") ?? "";
   const control = input.controlNumber ?? text(raw.numeroControlePNCP) ?? "";
-  const controlMatch = control.match(/^(\d{14})-\d+-(\d+)\/(\d{4})$/);
-  const cnpjFromControl = controlMatch?.[1];
-  const year = positiveInteger(input.year) ?? positiveInteger(controlMatch?.[3]) ?? positiveInteger(raw.anoCompra) ?? positiveInteger(raw.anoCompraPncp);
+  const controlMatch = control.match(/^(\d{14})-1-(\d+)\/(\d{4})$/);
+  if (control && !controlMatch) return null;
+  const year = positiveInteger(controlMatch?.[3]) ?? positiveInteger(raw.anoCompra) ?? positiveInteger(raw.anoCompraPncp) ?? positiveInteger(input.year);
   const sequence = positiveInteger(controlMatch?.[2]) ?? positiveInteger(raw.sequencialCompra) ?? positiveInteger(raw.sequencialCompraPncp);
-  const resolvedCnpj = /^\d{14}$/.test(cnpj) ? cnpj : cnpjFromControl ?? "";
+  const resolvedCnpj = controlMatch?.[1] ?? cnpj;
   if (!/^\d{14}$/.test(resolvedCnpj) || !year || year < 2000 || year > 2100 || !sequence) return null;
   return { cnpj: resolvedCnpj, year, sequence };
 }
@@ -63,7 +70,7 @@ export function mapPncpHistoryRecords(records: unknown[]): PncpHistoryEvent[] {
     const happenedAt = text(record.logManutencaoDataInclusao);
     if (!event || !happenedAt) return [];
     const name = text(record.documentoTitulo) ?? text(record.documentoAtaTitulo) ?? text(record.tituloDocumentoContrato) ?? "";
-    const justification = text(record.justificativa) ?? "Exigência Legal";
+    const justification = text(record.justificativa) ?? "Não informada";
     const documentSequence = text(record.documentoSequencial) ?? "";
     const itemNumber = text(record.itemNumero) ?? "";
     return [{
@@ -76,40 +83,51 @@ export function mapPncpHistoryRecords(records: unknown[]): PncpHistoryEvent[] {
   });
 }
 
-async function requestJson(url: string, fetcher: typeof fetch) {
-  const response = await fetcher(url, {
-    headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(8_000),
-  });
-  if (response.status === 204) return null;
-  if (!response.ok) throw new Error(`PNCP history API returned ${response.status}`);
-  return response.json() as Promise<unknown>;
+export function buildPncpHistoryPublicUrl(input: PncpHistoryInput) {
+  const identity = procurementIdentity(input);
+  return identity ? `https://pncp.gov.br/app/editais/${identity.cnpj}/${identity.year}/${identity.sequence}` : null;
 }
 
-export async function fetchPncpHistory(input: PncpHistoryInput, fetcher: typeof fetch = fetch): Promise<PncpHistoryEvent[] | null> {
+export async function fetchPncpHistory(input: PncpHistoryInput, fetcher: typeof fetch = fetch): Promise<PncpHistoryResult> {
   const baseUrl = buildPncpHistoryUrl(input);
-  if (!baseUrl) return null;
+  if (!baseUrl) return { status: "unavailable", events: [] };
 
-  const quantityPayload = await requestJson(`${baseUrl}/quantidade`, fetcher);
-  if (quantityPayload === null) return [];
-  const totalRecords = Number(quantityPayload);
-  if (!Number.isSafeInteger(totalRecords) || totalRecords < 0) throw new Error("PNCP returned an invalid history count");
-  if (totalRecords === 0) return [];
-
-  const totalPages = Math.ceil(totalRecords / PAGE_SIZE);
-  if (totalPages > MAX_HISTORY_PAGES) throw new Error(`PNCP history exceeds the safe page limit of ${MAX_HISTORY_PAGES}`);
   const allRecords: unknown[] = [];
-  for (let page = 1; page <= totalPages; page++) {
+  const started = performance.now();
+  const partial = () : PncpHistoryResult => ({
+    status: allRecords.length ? "partial" : "unavailable",
+    events: mapPncpHistoryRecords(allRecords),
+  });
+  for (let page = 1; page <= MAX_HISTORY_PAGES; page++) {
+    const remaining = Math.floor(HISTORY_BUDGET_MS - (performance.now() - started));
+    if (remaining < 500) return partial();
     const url = new URL(baseUrl);
     url.searchParams.set("pagina", String(page));
     url.searchParams.set("tamanhoPagina", String(PAGE_SIZE));
-    const payload = await requestJson(url.toString(), fetcher);
-    if (payload === null) break;
-    const records = Array.isArray(payload)
-      ? payload
-      : [asRecord(payload).data, asRecord(payload).items, asRecord(payload).content].find(Array.isArray) as unknown[] | undefined ?? [];
+
+    // Pages are usable without the separate quantity endpoint. A short valid
+    // page (or a verified 204) is an end marker; errors are never empty history.
+    let records: unknown[];
+    try {
+      const response = await fetcher(url.toString(), {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(Math.min(remaining, HISTORY_PAGE_TIMEOUT_MS)),
+      });
+      if (!response.ok) return partial();
+      if (response.status === 204) records = [];
+      else {
+        const payload = await response.json() as unknown;
+        const pageRecords = Array.isArray(payload) ? payload
+          : [asRecord(payload).data, asRecord(payload).items, asRecord(payload).content].find(Array.isArray) as unknown[] | undefined;
+        if (!pageRecords || pageRecords.length > PAGE_SIZE) return partial();
+        records = pageRecords;
+      }
+    } catch {
+      return partial();
+    }
+    if (mapPncpHistoryRecords(records).length !== records.length) return partial();
     allRecords.push(...records);
-    if (records.length < PAGE_SIZE) break;
+    if (records.length < PAGE_SIZE) return { status: "available", events: mapPncpHistoryRecords(allRecords) };
   }
-  return mapPncpHistoryRecords(allRecords);
+  return partial();
 }
