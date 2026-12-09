@@ -1,5 +1,5 @@
 import { AdminPagination } from "./portal/common";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -7,6 +7,8 @@ import {
   Sparkles, Target, MapPin, CalendarClock, Building2, RefreshCw, Gauge, ShieldCheck,
   Send, Plus, Bot, UserRound, Search, FileSearch, ClipboardCheck, ArrowRight, MessageCircle, Trash2, Square,
 } from "lucide-react";
+
+const ChatMessageContent = lazy(() => import("@/components/orbe-ai/ChatMessageContent").then(module => ({ default: module.ChatMessageContent })));
 
 function extractOpportunityQuery(value: string) {
   const normalized = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
@@ -20,30 +22,6 @@ function extractOpportunityQuery(value: string) {
     .replace(/\s+/g, " ")
     .trim();
   return cleaned.slice(0, 160);
-}
-
-function ChatMessageContent({ content, role }: { content: string; role: "user" | "assistant" }) {
-  if (role === "user") return <p className="whitespace-pre-wrap break-words">{content}</p>;
-  // Recognize Markdown links as a unit, then plain URLs. The assistant often returns [Ver no OrbeEdital](url).
-  const linkPattern = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>\[\]"']+)/g;
-  const parts: Array<{ text: string; url?: string; label?: string }> = [];
-  let lastIndex = 0;
-  for (const match of content.matchAll(linkPattern)) {
-    const index = match.index ?? 0;
-    if (index > lastIndex) parts.push({ text: content.slice(lastIndex, index) });
-    const raw = match[3] ?? "";
-    const url = match[2] ?? raw.replace(/[),.;!?]+$/, "");
-    if (url) parts.push({ text: "", url, label: match[1] });
-    if (raw && url.length < raw.length) parts.push({ text: raw.slice(url.length) });
-    lastIndex = index + match[0].length;
-  }
-  if (lastIndex < content.length) parts.push({ text: content.slice(lastIndex) });
-  return <div className="whitespace-pre-wrap break-words">{parts.map((part, index) => {
-    if (!part.url) return <span key={index}>{part.text}</span>;
-    const isOpportunity = part.url.includes("/app/opportunities/");
-    const label = isOpportunity ? "Ver no OrbeEdital" : (part.label || "Acessar link oficial");
-    return <a key={index} href={part.url} target="_blank" rel="noopener noreferrer" title={part.url} className="my-1 inline-flex max-w-full items-center gap-1.5 rounded-lg border border-cyan-300 bg-white px-3 py-2 align-middle text-xs font-semibold text-[#087eaa] shadow-sm transition hover:bg-cyan-50 hover:text-[#075c80] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-600"><ArrowRight size={14} className="shrink-0"/><span className="truncate">{label}</span></a>;
-  })}</div>;
 }
 
 function dateLabel(value: string | Date | null) {
@@ -142,7 +120,7 @@ export function OrbeAIPage() {
   };
   const submitMessage = async (value = draft) => {
     const message = value.trim();
-    if (!message || isWorking || send.isPending || radar.isPending || searchBase.isPending || analyzeEdital.isPending) return;
+    if (!message || !conversationId || isWorking || send.isPending || radar.isPending || searchBase.isPending || analyzeEdital.isPending) return;
     const controller = new AbortController();
     activeRequest.current = controller;
     setIsWorking(true);
@@ -190,13 +168,12 @@ export function OrbeAIPage() {
           ? `Radar executado agora. ${result.candidateCount} oportunidades verificadas; ${result.matchedCount} compatibilidades; ${result.displayedCount} exibidas.\n${summary}\nAderência não representa chance de vitória nem habilitação.`
           : `Radar executado agora. ${result.candidateCount} oportunidades verificadas e nenhuma atingiu o critério mínimo de aderência.`;
         await persistToolResult(toolResult, message);
-        setLocalMessages(current => [...current, { role: "assistant", content: "Consultei o Radar diretamente na base do OrbeEdital. " + (result.matchedCount ? `Encontrei ${result.matchedCount} compatibilidades entre ${result.candidateCount} oportunidades verificadas. Registrei os resultados na conversa; veja abaixo minha síntese.` : "Não encontrei oportunidades que atingissem o critério mínimo. Podemos revisar o perfil da empresa.") }]);
       } else if (asksAnalysis && opportunityId) {
         const result = await analyzeEdital.mutateAsync({ id: opportunityId });
         const a = result.analysis;
         const evidence = a.evidence.slice(0, 8).map(item => `- ${item.topic}: “${item.excerpt}” (${item.document ?? "documento não identificado"}${item.page ? ", página " + item.page : ""})`).join("\n");
         const toolResult = `Análise oficial concluída para a oportunidade ${opportunityId}.\nResumo: ${a.executiveSummary}\nDocumentos efetivamente analisados: ${a.documentsAnalyzed.join("; ") || "nenhum PDF processado"}.\nDocumentos localizados e não processados: ${a.documentsNotProcessed.join("; ") || "nenhum informado"}.\nExigências: ${a.qualificationRequirements.join("; ") || "não identificadas"}.\nChecklist: ${a.documentChecklist.join("; ") || "não identificado"}.\nRiscos: ${a.risks.join("; ") || "não identificados"}.\nPontos de atenção: ${a.attentionPoints.join("; ") || "nenhum"}.\nEvidências:\n${evidence}\nInformações ausentes: ${a.missingInformation.join("; ") || "nenhuma informada"}.\nLeitura de documento PDF: ${a.documentAnalyzed ? "sim" : "não; análise limitada aos metadados"}.`;
-        await persistToolResult(toolResult);
+        await persistToolResult(toolResult, message);
         setLocalMessages(current => [...current, { role: "assistant", content: `Analisei a oportunidade. ${a.documentAnalyzed ? "Os PDFs listados foram efetivamente enviados para leitura." : "A análise ficou limitada aos metadados, pois nenhum PDF foi processado."} Consulte o resumo, as exigências e as evidências registradas nesta conversa.` }]);
       } else if (asksAnalysis && !opportunityId) {
         setLocalMessages(current => [...current, { role: "assistant", content: "Consigo analisar o edital diretamente. Envie o link da oportunidade no OrbeEdital ou o identificador da oportunidade (UUID), que aparece no endereço da página de detalhes." }]);
@@ -246,7 +223,9 @@ export function OrbeAIPage() {
         </div>}
         {messages.map((message, index) => <div key={index} className={`flex items-start gap-3 ${message.role === "user" ? "flex-row-reverse" : ""}`}>
           <div className={`mt-0.5 rounded-full p-2 ${message.role === "user" ? "bg-[#173d60] text-white" : "bg-cyan-100 text-cyan-900"}`}>{message.role === "user" ? <UserRound size={16}/> : <Bot size={16}/>}</div>
-          <div className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-6 ${message.role === "user" ? "rounded-tr-sm bg-[#173d60] text-white" : "rounded-tl-sm border border-slate-200 bg-[#f1f5f9] text-[#243449]"}`}><ChatMessageContent content={message.content} role={message.role}/></div>
+          <div className={`min-w-0 max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-6 ${message.role === "user" ? "rounded-tr-sm bg-[#173d60] text-white" : "rounded-tl-sm border border-slate-200 bg-[#f1f5f9] text-[#243449]"}`}>{message.role === "user"
+            ? <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.content}</p>
+            : <Suspense fallback={<p aria-live="polite">Carregando mensagem…</p>}><ChatMessageContent content={message.content} role="assistant"/></Suspense>}</div>
         </div>)}
         {(isWorking || send.isPending || radar.isPending || searchBase.isPending || analyzeEdital.isPending) && <div className="flex items-center gap-3"><div className="rounded-full bg-cyan-100 p-2 text-cyan-900"><Bot size={16}/></div><div className="rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-500"><span className="inline-flex items-center gap-2"><RefreshCw size={14} className="animate-spin"/> {radar.isPending || searchBase.isPending ? "Consultando oportunidades na base sincronizada…" : analyzeEdital.isPending ? "Lendo edital e documentos oficiais…" : "Analisando sua pergunta…"}</span></div></div>}
         {history.isLoading && <p className="text-center text-xs text-slate-400">Carregando conversa…</p>}
@@ -254,7 +233,7 @@ export function OrbeAIPage() {
 
       <div className="border-t bg-white p-3 sm:p-4">
         <div className="mb-3 flex flex-wrap gap-2">
-          <button type="button" disabled={isWorking || radar.isPending || !hasProfile} onClick={() => void submitMessage("Encontrar licitações para minha empresa")} className="inline-flex items-center gap-2 rounded-full border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-xs font-semibold text-cyan-900 hover:bg-cyan-100 disabled:opacity-50"><Target size={14}/>{radar.isPending ? "Executando Radar…" : "Executar meu Radar"}</button>
+          <button type="button" disabled={!conversationId || isWorking || radar.isPending || !hasProfile} onClick={() => void submitMessage("Encontrar licitações para minha empresa")} className="inline-flex items-center gap-2 rounded-full border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-xs font-semibold text-cyan-900 hover:bg-cyan-100 disabled:opacity-50"><Target size={14}/>{radar.isPending ? "Executando Radar…" : "Executar meu Radar"}</button>
           {(isWorking || radar.isPending || send.isPending || analyzeEdital.isPending) && <button type="button" onClick={stopWork} className="inline-flex items-center gap-2 rounded-full border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"><Square size={13} fill="currentColor"/> Parar pesquisa</button>}
           <Link href="/app/opportunities" className="inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"><Search size={14}/> Abrir oportunidades</Link>
           <Link href="/app/profile" className="inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"><Building2 size={14}/> Perfil da empresa</Link>
