@@ -1,3 +1,4 @@
+import { waitUntil } from "@vercel/functions";
 import { runRadarLicitaSystem } from "./orberadar-licitasystem";
 import { indexPncpItems } from "./pncpItemIndex";
 import { runRadarAutomatic } from "./orberadar-automatic";
@@ -9,7 +10,7 @@ import { auditLogs, connectors } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { syncConnector } from "./ingestion";
 import { buildPncpRetryPlan, collectScheduledPncp, type PncpRetryPlan } from "./pncpScheduled";
-import { authenticatedPncpRetry, executePncpRetry, queuePncpRetry } from "./pncpRetryDispatch";
+import { authenticatedPncpRetry, claimPncpRetry, queuePncpRetry } from "./pncpRetryDispatch";
 import { refreshTrackedPncp } from "./trackedPncp";
 import { dispatchDeadlineNotifications } from "./deadlineNotifications";
 
@@ -139,7 +140,14 @@ export async function handleScheduledSync(req: Request) {
   if (req.query?.task === "pncp-retry") {
     const token = authenticatedPncpRetry(req);
     if (!token) throw new ScheduledAuthError("Retry callback rejected.");
-    return executePncpRetry(token);
+    const work = await claimPncpRetry(token);
+    if (!work) return { status: "retry_ignored" as const };
+    waitUntil(work().catch(async () => {
+      await getDb().insert(auditLogs).values({
+        action: "source.schedule.pncp.retry_worker_failed", entityType: "connector", entityId: "pncp",
+      }).catch(() => undefined);
+    }));
+    return { status: "retry_accepted" as const };
   }
   const taskUid = await resolveScheduledTask(req);
   if (taskUid === "supabase-cron:all-sources" && req.query?.task === "items") {
