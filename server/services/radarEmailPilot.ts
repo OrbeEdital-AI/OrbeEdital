@@ -59,20 +59,57 @@ const hour = (date:Date) => Number(new Intl.DateTimeFormat("en-GB",{timeZone:ZON
 const dayKey = (date:Date) => new Intl.DateTimeFormat("sv-SE",{timeZone:ZONE,year:"numeric",month:"2-digit",day:"2-digit"}).format(date);
 const deadlineText = (date:Date) => new Intl.DateTimeFormat("pt-BR",{timeZone:ZONE,dateStyle:"short",timeStyle:"short"}).format(date);
 export function messageFor(matches: Match[], now: Date, daily: boolean) {
-  const subject = daily ? "[Piloto OrbeEdital] Resumo do Radar Profissional" : "[Piloto OrbeEdital] Oportunidades que encerram em menos de 24 horas";
-  const intro = "Teste exclusivo do Radar Profissional. Confirme o prazo e as condições na fonte oficial antes de participar.";
-  const intro2 = "Seleção das oportunidades recentes com item encontrado pelo Radar. Não representa uma conferência de todos os editais do país.";
-  const lines = (match: Match) => [
-    match.title,
-    [match.agency,[match.municipality,match.state].filter(Boolean).join("/")].filter(Boolean).join(" · "),
-    `Compatibilidade: ${match.evidence.term}`,
-    `Item ${match.evidence.itemNumber || "sem numeração informada"}: ${match.evidence.description}`,
-    `Prazo: ${deadlineText(match.deadline)} (Brasília)`,
-  ].filter(Boolean);
-  return {subject,
-    text:[intro,...matches.map(m=>[...lines(m),m.url].join("\n")),intro2].join("\n\n"),
-    html:`<main lang="pt-BR"><h1>${esc(subject)}</h1><p>${esc(intro)}</p><ol>${matches.map(m=>`<li><p>${lines(m).map(esc).join("<br>")}<br><a href="${esc(m.url)}">Conferir no PNCP</a></p></li>`).join("")}</ol><p>${esc(intro2)}</p></main>`,
-    idempotencyKey:`radar-pilot-${dayKey(now)}-${createHash("sha256").update(matches.map(m=>m.control).sort().join("|")).digest("hex")}`,
+  const count = matches.length;
+  const countLabel = count === 1 ? "1 oportunidade compatível" : `${count} oportunidades compatíveis`;
+  const heading = daily ? "Resumo de oportunidades" : "Propostas encerram nas próximas 24 horas";
+  const subject = daily ? `[Piloto OrbeEdital] Radar Profissional | ${countLabel}` : `[Piloto OrbeEdital] Prazo próximo | ${countLabel}`;
+  const displayDate = new Intl.DateTimeFormat("pt-BR",{timeZone:ZONE,dateStyle:"long"}).format(now);
+  const intro = "Selecionamos oportunidades com itens que correspondem ao perfil da sua empresa.";
+  const footer = "A correspondência de um item não garante habilitação. Confirme o objeto completo, o prazo e as condições no edital oficial.";
+  const scope = "Esta seleção não representa todos os editais disponíveis. Mensagem do piloto do Radar Profissional.";
+  const cards = matches.map(match => {
+    const location = [match.municipality,match.state].filter(Boolean).join("/");
+    const buyer = [match.agency,location].filter(Boolean).join(" · ");
+    const itemLabel = match.evidence.itemNumber ? `Item ${match.evidence.itemNumber}` : "Item correspondente";
+    const deadline = `${deadlineText(match.deadline)} (Brasília)`;
+    const url = officialLink(match.control);
+    return {
+      text: [match.title,buyer,`Prazo para propostas: ${deadline}`,`${itemLabel}: ${match.evidence.description}`,url ? `Consultar edital no PNCP: ${url}` : ""].filter(Boolean).join("\n"),
+      html: `<tr><td style="padding:0 0 16px">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #dbe4ef;border-radius:12px">
+          <tr><td style="padding:20px;overflow-wrap:anywhere">
+            <h2 style="font-size:17px;line-height:1.45;color:#102b4e;margin:0 0 8px">${esc(match.title)}</h2>
+            ${buyer ? `<p style="font-size:14px;color:#42556e;margin:0 0 16px">${esc(buyer)}</p>` : ""}
+            <p style="background:#eef5ff;border-left:3px solid #235fa8;padding:10px 12px;font-size:14px;line-height:1.5;margin:0 0 16px;color:#153b68"><strong>Prazo para propostas</strong><br>${esc(deadline)}</p>
+            <p style="font-size:14px;line-height:1.55;margin:0 0 18px;color:#24364d"><strong>${esc(itemLabel)} · Correspondência com o perfil</strong><br>${esc(match.evidence.description)}</p>
+            ${url ? `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="#174e8b" style="border-radius:6px"><a href="${esc(url)}" style="display:inline-block;padding:12px 16px;color:#fff;text-decoration:none;font-weight:bold;font-size:14px;line-height:20px">Consultar edital no PNCP</a></td></tr></table>` : ""}
+          </td></tr>
+        </table></td></tr>`,
+    };
+  });
+  return {
+    subject,
+    text: [`OrbeEdital | Radar Profissional\n${heading} · ${displayDate}\n${countLabel}`,intro,...cards.map(card=>card.text),footer,scope].join("\n\n"),
+    html: `<!doctype html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
+      <body style="margin:0;padding:0;background:#f2f6fb;font-family:Arial,Helvetica,sans-serif;color:#17263a">
+        <div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${esc(countLabel + ". Confira os itens e prazos na fonte oficial.")}</div>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f6fb"><tr><td align="center" style="padding:16px 10px">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:620px;background:#fff;border:1px solid #dbe4ef;border-radius:14px">
+            <tr><td bgcolor="#102b4e" style="padding:24px;color:#fff;border-radius:13px 13px 0 0;text-align:left">
+              <p style="margin:0 0 10px;color:#b9dcff;font-size:13px;font-weight:bold;letter-spacing:.08em">ORBEEDITAL · RADAR PROFISSIONAL</p>
+              <h1 style="margin:0 0 8px;font-size:23px;line-height:1.25">${esc(heading)}</h1>
+              <p style="margin:0;color:#dcecff;font-size:14px;line-height:1.45">${esc(countLabel)} · ${esc(displayDate)}</p>
+            </td></tr>
+            <tr><td style="padding:20px 16px 0;text-align:left"><p style="font-size:15px;line-height:1.55;margin:0 0 16px">${esc(intro)}</p>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${cards.map(card=>card.html).join("")}</table>
+            </td></tr>
+            <tr><td style="border-top:1px solid #dbe4ef;padding:16px;color:#46576c;font-size:13px;line-height:1.55;text-align:left">
+              <p style="margin:0 0 8px">${esc(footer)}</p><p style="margin:0">${esc(scope)}</p>
+            </td></tr>
+          </table>
+        </td></tr></table>
+      </body></html>`,
+    idempotencyKey: `radar-pilot-${dayKey(now)}-${createHash("sha256").update(matches.map(m=>m.control).sort().join("|")).digest("hex")}`,
   };
 }
 

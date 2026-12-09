@@ -49,5 +49,10 @@ describe("Radar Profissional: piloto",()=>{
    expect(result.text).toContain("Item 4: Amplificador de voz portátil");
    expect(result.html).toContain("Compra &lt;script&gt;");
    expect(result.html).toContain(url);
+   expect(result.subject).toContain("1 oportunidade compatível");
+   expect(result.html).toContain("Prazo para propostas");
+   expect(result.html).toContain("Consultar edital no PNCP");
+   expect(result.html).toContain('name="viewport"');
+   expect(result.text).toContain(url);
  });
 });
