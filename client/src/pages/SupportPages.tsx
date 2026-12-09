@@ -1,6 +1,6 @@
 import { AdminPagination, ErrorState, Loading } from "./portal/common";
 import { useState } from "react";
-import { useAuth } from "@/_core/hooks/useAuth";
+import { SupportConversation } from "@/components/support/SupportConversation";
 import { MessageCircle, Send, Plus, RefreshCw, Headphones, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -13,7 +13,6 @@ const priorityLabel: Record<string, string> = { normal: "Padrão", high: "Priori
 const dateLabel = (value: string | Date) => new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 
 export function SupportPage() {
-  const auth = useAuth();
   const [selected, setSelected] = useState<string | null>(null);
   const [subject, setSubject] = useState("");
   const [category, setCategory] = useState<"general" | "billing" | "technical" | "opportunity" | "account">("general");
@@ -53,13 +52,13 @@ export function SupportPage() {
         {!tickets.isLoading && !tickets.data?.length && <p className="rounded-xl border border-dashed p-6 text-center text-sm text-slate-500">Você ainda não abriu um atendimento.</p>}
       </div>
     </section>
-    <section className="flex min-h-[440px] flex-col rounded-xl border border-slate-200 bg-white shadow-sm">
+    <section className="flex min-h-[440px] min-w-0 flex-col rounded-xl border border-slate-200 bg-white shadow-sm">
       {active ? <>
         <div className="border-b p-5"><div className="flex items-center gap-2 text-cyan-800"><Headphones size={18}/><span className="text-xs font-bold uppercase tracking-wide">Atendimento OrbeEdital</span></div><h2 className="mt-2 text-lg font-bold text-[#102B4E]">{active.subject}</h2><p className="mt-1 text-xs text-slate-500">Criado em {dateLabel(active.createdAt)} · {statusLabel[active.status] ?? active.status}</p></div>
-        <div className="flex-1 space-y-3 overflow-y-auto p-5">
-          {messages.isLoading && <p className="text-sm text-slate-500">Carregando conversa…</p>}
-          {messages.data?.map(item => <div key={item.id} className={`max-w-[88%] rounded-xl p-3 text-sm ${item.senderUserId === auth.user?.id ? "ml-auto bg-cyan-50 text-slate-800" : "bg-slate-100 text-slate-800"}`}><p className="whitespace-pre-wrap">{item.body}</p><p className="mt-2 text-[10px] text-slate-500">{dateLabel(item.createdAt)}</p></div>)}
-        </div>
+        <SupportConversation key={active.id} audience="customer" customerId={active.userId} messages={messages.error ? undefined : messages.data}>
+          {messages.isLoading && <Loading label="Carregando conversa…" />}
+          {messages.error && <ErrorState message={messages.error.message} onRetry={() => { void messages.refetch(); }} />}
+        </SupportConversation>
         {["resolved", "closed"].includes(active.status) ? <p className="border-t p-4 text-sm text-slate-500">Este atendimento foi encerrado. Para uma nova solicitação, abra outro atendimento.</p> :
           <form className="flex gap-2 border-t p-4" onSubmit={event => { event.preventDefault(); if (reply.trim()) send.mutate({ ticketId: active.id, message: reply }); }}><textarea aria-label="Sua resposta" value={reply} onChange={event => setReply(event.target.value)} rows={2} maxLength={8000} placeholder="Escreva sua mensagem…" className="min-w-0 flex-1 resize-y rounded-lg border px-3 py-2 text-sm"/><button disabled={!reply.trim() || send.isPending} aria-label="Enviar mensagem" className="self-end rounded-lg bg-[#102B4E] p-3 text-white disabled:opacity-50"><Send size={17}/></button></form>}
       </> : <div className="grid flex-1 place-items-center p-8 text-center"><div><MessageCircle className="mx-auto h-10 w-10 text-cyan-700"/><h2 className="mt-3 font-semibold text-[#102B4E]">Converse com o suporte</h2><p className="mt-1 max-w-sm text-sm text-slate-500">Selecione um atendimento ou abra uma nova solicitação. Nossa equipe responderá por aqui.</p></div></div>}
@@ -109,12 +108,15 @@ export function AdminSupportPage() {
       {!queue.error && <AdminPagination total={queue.data?.length ?? 0} page={page} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={size => { setPageSize(size); setPage(1); }} />}
       <p className="text-xs text-slate-500">Fila limitada aos 200 registros mais recentes retornados pelo servidor. Atualização automática a cada 20 segundos.</p>
     </section>
-    <section className="flex min-h-[500px] flex-col rounded-xl border bg-white shadow-sm">
+    <section className="flex min-h-[500px] min-w-0 flex-col rounded-xl border bg-white shadow-sm">
       {ticket ? <>
         <div className="space-y-3 border-b p-5"><div><p className="text-xs font-bold uppercase tracking-wide text-cyan-800">#{ticket.id.slice(0,8)} · {ticket.customerName}</p><h2 className="mt-1 text-lg font-bold text-[#102B4E]">{ticket.subject}</h2><p className="text-xs text-slate-500">{ticket.customerEmail}</p></div>
           <div className="grid gap-2 sm:grid-cols-3"><label className="text-xs font-medium">Status<select value={ticket.status} disabled={update.isPending} onChange={event => { const next = event.target.value; if (["resolved", "closed"].includes(next) && !window.confirm(`Confirma alterar o chamado "${ticket.subject}" para ${statusLabel[next]}?`)) return; update.mutate({ ticketId: ticket.id, status: next as "open" | "in_progress" | "waiting_customer" | "resolved" | "closed" }); }} className="mt-1 w-full rounded border px-2 py-2"><option value="open">Aberto</option><option value="in_progress">Em atendimento</option><option value="waiting_customer">Aguardando cliente</option><option value="resolved">Resolvido</option><option value="closed">Encerrado</option></select></label><label className="text-xs font-medium">Prioridade<select value={ticket.priority} disabled={update.isPending} onChange={event => update.mutate({ ticketId: ticket.id, priority: event.target.value as "normal" | "high" })} className="mt-1 w-full rounded border px-2 py-2"><option value="normal">Padrão</option><option value="high">Prioritário</option></select></label><label className="text-xs font-medium">Responsável<select value={ticket.assignedToUserId ?? ""} disabled={update.isPending} onChange={event => update.mutate({ ticketId: ticket.id, assignedToUserId: event.target.value || null })} className="mt-1 w-full rounded border px-2 py-2"><option value="">Sem responsável</option>{team.map(user => <option key={user.id} value={user.id}>{user.name} · {user.role}</option>)}</select></label></div>
         </div>
-        <div className="flex-1 space-y-3 overflow-y-auto p-5">{messages.isLoading && <Loading label="Carregando conversa…" />}{messages.error && <ErrorState message={messages.error.message} onRetry={() => { void messages.refetch(); }} />}{!messages.error && messages.data?.map(item => <div key={item.id} className={`max-w-[90%] rounded-xl p-3 text-sm ${item.isInternal ? "border border-amber-200 bg-amber-50" : item.senderUserId === null ? "bg-slate-100" : "bg-cyan-50"}`}><p className="mb-1 text-[10px] font-bold text-slate-500">{item.isInternal ? "NOTA INTERNA" : item.senderName ?? "Equipe OrbeEdital"}</p><p className="whitespace-pre-wrap">{item.body}</p><p className="mt-2 text-[10px] text-slate-500">{dateLabel(item.createdAt)}</p></div>)}</div>
+        <SupportConversation key={ticket.id} audience="admin" customerId={ticket.userId} customerName={ticket.customerName} messages={messages.error ? undefined : messages.data}>
+          {messages.isLoading && <Loading label="Carregando conversa…" />}
+          {messages.error && <ErrorState message={messages.error.message} onRetry={() => { void messages.refetch(); }} />}
+        </SupportConversation>
         <form className="space-y-2 border-t p-4" onSubmit={event => { event.preventDefault(); if (reply.trim()) send.mutate({ ticketId: ticket.id, message: reply, internal }); }}><label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={internal} onChange={event => setInternal(event.target.checked)}/> Registrar como nota interna (não visível ao cliente)</label><div className="flex gap-2"><textarea aria-label="Resposta ao atendimento" value={reply} onChange={event => setReply(event.target.value)} rows={2} maxLength={8000} placeholder={internal ? "Nota interna…" : "Responder ao cliente…"} className="min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm"/><button aria-label="Enviar resposta" disabled={!reply.trim() || send.isPending} className="self-end rounded-lg bg-[#102B4E] p-3 text-white disabled:opacity-50"><Send size={17}/></button></div></form>
       </> : <div className="grid flex-1 place-items-center p-8 text-center"><div><CheckCircle2 className="mx-auto h-10 w-10 text-cyan-700"/><h2 className="mt-3 font-semibold text-[#102B4E]">Gestão de suporte</h2><p className="mt-1 text-sm text-slate-500">Selecione um chamado para consultar o histórico, atribuir responsável e responder.</p></div></div>}
     </section>
