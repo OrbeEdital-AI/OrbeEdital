@@ -48,6 +48,7 @@ import { ensureCanAddFavorite, ensureCanSaveSearch, getPlanUsageSummary, getSubs
 import {
   deleteSavedSearch,
   getDashboardSummary,
+  getDashboardIndicators,
   getFavoriteChanges,
   getRecommendedOpportunities,
   getOpportunityDetail,
@@ -231,6 +232,7 @@ export const appRouter = router({
   }),
   dashboard: router({
     summary: protectedProcedure.query(({ ctx }) => getDashboardSummary(ctx.user)),
+    indicators: protectedProcedure.query(() => getDashboardIndicators()),
     favoriteChanges: protectedProcedure.query(({ ctx }) => getFavoriteChanges(ctx.user.id)),
     recommendations: protectedProcedure.query(({ ctx }) => getRecommendedOpportunities(ctx.user.id)),
   }),

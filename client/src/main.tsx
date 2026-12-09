@@ -21,9 +21,9 @@ const csrf = createCsrfFetch((input, init) => globalThis.fetch(input, init), rea
 const linkOptions = { url: "/api/trpc", transformer: superjson, fetch: csrf.fetch };
 const trpcClient = trpc.createClient({
   links: [
-    // A batched HTTP response would wait for the slower full result and hide the preview.
+    // A batched response waits for its slowest query. Keep the dashboard and quick preview independent.
     splitLink({
-      condition: op => op.path === "opportunities.noticePreview",
+      condition: op => ["opportunities.noticePreview", "dashboard.indicators", "dashboard.recommendations"].includes(op.path),
       true: httpLink(linkOptions),
       false: httpBatchLink(linkOptions),
     }),

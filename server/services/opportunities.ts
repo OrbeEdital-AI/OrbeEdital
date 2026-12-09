@@ -263,19 +263,57 @@ export async function toggleFavorite(userId: string, opportunityId: string) {
   return true;
 }
 
+export function dashboardIndicatorWindows(now: Date) {
+  const { end } = brazilDayBounds(now);
+  const days1to3End = new Date(end.getTime() + 3 * 86_400_000);
+  const nextWeek = new Date(end.getTime() + 7 * 86_400_000);
+  const day = new Date(now.getTime() - 86_400_000);
+  return {
+    end, days1to3End, nextWeek, day,
+    filters: {
+      today: { deadlineFrom: now.toISOString(), deadlineTo: end.toISOString() },
+      days1to3: { deadlineFrom: end.toISOString(), deadlineTo: days1to3End.toISOString() },
+      days4to7: { deadlineFrom: days1to3End.toISOString(), deadlineTo: nextWeek.toISOString() },
+      new24h: { createdFrom: day.toISOString() },
+      favoriteUrgent: { deadlineFrom: now.toISOString(), deadlineTo: nextWeek.toISOString() },
+    },
+  };
+}
+
+export async function getDashboardIndicators(now = new Date()) {
+  const db = getDb();
+  const { end, days1to3End, nextWeek, day, filters } = dashboardIndicatorWindows(now);
+  const [rows, latest] = await Promise.all([
+    db.select({
+      open: count(),
+      closingToday: sql<number>`count(*) filter (where ${opportunities.proposalDeadline} < ${end})`.mapWith(Number),
+      closing1to3: sql<number>`count(*) filter (where ${opportunities.proposalDeadline} >= ${end} and ${opportunities.proposalDeadline} < ${days1to3End})`.mapWith(Number),
+      closing4to7: sql<number>`count(*) filter (where ${opportunities.proposalDeadline} >= ${days1to3End} and ${opportunities.proposalDeadline} < ${nextWeek})`.mapWith(Number),
+      new24h: sql<number>`count(*) filter (where ${opportunities.createdAt} >= ${day})`.mapWith(Number),
+    }).from(opportunities).where(and(gte(opportunities.proposalDeadline, now), inArray(opportunities.status, OPEN_STATUSES))),
+    db.execute<{ last_sync_at: Date | string | null }>(sql`
+      select max(last_run.finished_at) as last_sync_at
+      from public.connectors c
+      cross join lateral (
+        select finished_at from public.sync_runs
+        where connector_id = c.id
+        order by started_at desc limit 1
+      ) last_run
+    `),
+  ]);
+  return { ...rows[0], dashboardFilters: filters, lastSyncAt: latest.rows[0]?.last_sync_at ?? null };
+}
+
 export async function getDashboardSummary(user: SafeUser) {
   await ensureBuiltInConnectors();
   const db = getDb();
   const now = new Date();
-  const today = brazilDayBounds(now);
-  const days1to3End = new Date(today.end.getTime() + 3 * 24 * 60 * 60 * 1000);
-  const nextWeek = new Date(today.end.getTime() + 7 * 24 * 60 * 60 * 1000);
-  const day = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const { end, days1to3End, nextWeek, day, filters } = dashboardIndicatorWindows(now);
   const [all, open, closingToday, closing1to3, closing4to7, fresh, withoutDeadline, value, savedCount, byState, byModality, sourceRows] = await Promise.all([
     db.select({ n: count() }).from(opportunities),
     db.select({ n: count() }).from(opportunities).where(and(gte(opportunities.proposalDeadline, now), inArray(opportunities.status, OPEN_STATUSES))),
-    db.select({ n: count() }).from(opportunities).where(and(gte(opportunities.proposalDeadline, now), lt(opportunities.proposalDeadline, today.end), inArray(opportunities.status, OPEN_STATUSES))),
-    db.select({ n: count() }).from(opportunities).where(and(gte(opportunities.proposalDeadline, today.end), lt(opportunities.proposalDeadline, days1to3End), inArray(opportunities.status, OPEN_STATUSES))),
+    db.select({ n: count() }).from(opportunities).where(and(gte(opportunities.proposalDeadline, now), lt(opportunities.proposalDeadline, end), inArray(opportunities.status, OPEN_STATUSES))),
+    db.select({ n: count() }).from(opportunities).where(and(gte(opportunities.proposalDeadline, end), lt(opportunities.proposalDeadline, days1to3End), inArray(opportunities.status, OPEN_STATUSES))),
     db.select({ n: count() }).from(opportunities).where(and(gte(opportunities.proposalDeadline, days1to3End), lt(opportunities.proposalDeadline, nextWeek), inArray(opportunities.status, OPEN_STATUSES))),
     db.select({ n: count() }).from(opportunities).where(and(gte(opportunities.createdAt, day), gte(opportunities.proposalDeadline, now), inArray(opportunities.status, OPEN_STATUSES))),
     db.select({ n: count() }).from(opportunities).where(isNull(opportunities.proposalDeadline)),
@@ -341,13 +379,7 @@ export async function getDashboardSummary(user: SafeUser) {
     closingSoon: (closingToday[0]?.n ?? 0) + (closing1to3[0]?.n ?? 0) + (closing4to7[0]?.n ?? 0),
     closing1to3: closing1to3[0]?.n ?? 0,
     closing4to7: closing4to7[0]?.n ?? 0,
-    dashboardFilters: {
-      today: { deadlineFrom: now.toISOString(), deadlineTo: today.end.toISOString() },
-      days1to3: { deadlineFrom: today.end.toISOString(), deadlineTo: days1to3End.toISOString() },
-      days4to7: { deadlineFrom: days1to3End.toISOString(), deadlineTo: nextWeek.toISOString() },
-      new24h: { createdFrom: day.toISOString() },
-      favoriteUrgent: { deadlineFrom: now.toISOString(), deadlineTo: nextWeek.toISOString() },
-    },
+    dashboardFilters: filters,
     new24h: fresh[0]?.n ?? 0,
     withoutDeadline: withoutDeadline[0]?.n ?? 0,
     estimatedValue: value[0]?.n ?? "0",

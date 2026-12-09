@@ -18,7 +18,7 @@ export function SourcesPage({ isAdmin }: { isAdmin: boolean }) {
         `Sincronização concluída: ${result.inserted} novos, ${result.updated} atualizados.`
       );
       await utils.admin.sources.list.invalidate();
-      await utils.dashboard.summary.invalidate();
+      await Promise.all([utils.dashboard.summary.invalidate(), utils.dashboard.indicators.invalidate()]);
     },
     onError: e => toast.error(e.message),
   });

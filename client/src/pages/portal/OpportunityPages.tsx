@@ -28,6 +28,9 @@ import { trpc } from "@/lib/trpc";
 import NotFound from "@/pages/NotFound";
 import { brazilGreeting, date, dateTime, money, Loading, ErrorState, OpportunityStatusBadges, statusLabel } from "./common";
 import type { AnyOpportunity } from "./common";
+import type { getDashboardIndicators } from "../../../../server/services/opportunities";
+
+type DashboardIndicators = Awaited<ReturnType<typeof getDashboardIndicators>>;
 
 const HISTORY_FIELD_LABELS: Record<string, string> = {
   procurementNumber: "Número da licitação",
@@ -103,14 +106,20 @@ function formatPncpHistoryDate(value: string) {
 }
 
 export function Dashboard({
-  summary, loading, error, cards, recent, favorites = [], recommendations, favoriteChanges = [], savedSearches = [], onRetry,
+  summary, loading, error, favorites, favoritesLoading, favoritesError,
+  recommendations, recommendationsLoading, recommendationsError,
+  favoriteChanges, favoriteChangesLoading, favoriteChangesError, savedSearches = [], onRetry,
 }: {
-  summary: any;
+  summary?: DashboardIndicators;
   loading: boolean;
   error?: string;
-  cards: { label: string; value: number; icon: any; color: string }[];
-  recent: AnyOpportunity[];
   favorites?: AnyOpportunity[];
+  favoritesLoading?: boolean;
+  favoritesError?: string;
+  recommendationsLoading?: boolean;
+  recommendationsError?: string;
+  favoriteChangesLoading?: boolean;
+  favoriteChangesError?: string;
   recommendations?: { configured: boolean; items: (AnyOpportunity & { matchReasons: string[]; matchBasis: string; matchScore: number })[] };
   favoriteChanges?: { id: string; opportunityId: string; title: string; happenedAt: Date | string; description: string; origin: string }[];
   savedSearches?: { id: string; name: string; criteria: Record<string, unknown> | null }[];
@@ -123,23 +132,18 @@ export function Dashboard({
     const timer = window.setInterval(() => setNow(new Date()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
-  if (loading) return <Loading label="Carregando indicadores…" />;
-  if (error) return <ErrorState message={error} onRetry={onRetry} />;
-
   const deadline = (item: AnyOpportunity) => item.proposalDeadline ? new Date(item.proposalDeadline).getTime() : Infinity;
-  const urgentLimit = summary?.dashboardFilters?.favoriteUrgent?.deadlineTo
-    ? new Date(summary.dashboardFilters.favoriteUrgent.deadlineTo).getTime()
-    : now.getTime() + 7 * 86400000;
-  const urgentFavorites = favorites
-    .filter(item => deadline(item) >= now.getTime() && deadline(item) < urgentLimit)
-    .sort((a,b) => deadline(a)-deadline(b));
-  const metricLink = (params?: Record<string, string>) => `/app/opportunities?${new URLSearchParams(params ?? {}).toString()}`;
+  const favoriteBounds = summary?.dashboardFilters.favoriteUrgent;
+  const urgentLimit = favoriteBounds ? new Date(favoriteBounds.deadlineTo).getTime() : null;
+  const urgentFavorites = (favorites ?? []).filter(item => urgentLimit !== null && deadline(item) >= now.getTime() && deadline(item) < urgentLimit)
+    .sort((a, b) => deadline(a) - deadline(b));
+  const metricLink = (params?: Record<string, string>) => params ? `/app/opportunities?${new URLSearchParams(params)}` : null;
   const metrics = [
-    { label: "Encerram hoje", value: summary.closingToday, icon: CalendarDays, href: metricLink(summary.dashboardFilters?.today) },
-    { label: "Próximos 1–3 dias", value: summary.closing1to3, icon: Activity, href: metricLink(summary.dashboardFilters?.days1to3) },
-    { label: "De 4 a 7 dias", value: summary.closing4to7, icon: CalendarDays, href: metricLink(summary.dashboardFilters?.days4to7) },
-    { label: "Novas na base (24h)", value: summary.new24h, icon: Sparkles, href: metricLink(summary.dashboardFilters?.new24h) },
-    { label: "Favoritos próximos", value: urgentFavorites.length, icon: Heart, href: `/app/favorites?${new URLSearchParams(summary.dashboardFilters?.favoriteUrgent ?? {}).toString()}` },
+    { label: "Encerram hoje", value: summary?.closingToday, icon: CalendarDays, href: metricLink(summary?.dashboardFilters.today) },
+    { label: "Próximos 1–3 dias", value: summary?.closing1to3, icon: Activity, href: metricLink(summary?.dashboardFilters.days1to3) },
+    { label: "De 4 a 7 dias", value: summary?.closing4to7, icon: CalendarDays, href: metricLink(summary?.dashboardFilters.days4to7) },
+    { label: "Novas na base (24h)", value: summary?.new24h, icon: Sparkles, href: metricLink(summary?.dashboardFilters.new24h) },
+    { label: "Favoritos próximos", value: favorites && favoriteBounds ? urgentFavorites.length : undefined, icon: Heart, href: favoriteBounds ? `/app/favorites?${new URLSearchParams(favoriteBounds)}` : "/app/favorites" },
   ];
   const savedSearchHref = (saved: { name: string; criteria: Record<string, unknown> | null }) => {
     const criteria = saved.criteria ?? {};
@@ -151,9 +155,6 @@ export function Dashboard({
     return `/app/opportunities?${params.toString()}`;
   };
   const states = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG","PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
-  const sources = summary?.sources ?? [];
-  const lastUpdate = sources.map((s: any) => s.lastRunAt ? new Date(s.lastRunAt).getTime() : 0).filter((t: number) => Number.isFinite(t) && t > 0);
-  const lastSync = lastUpdate.length ? new Date(Math.max(...lastUpdate)) : null;
   const searchUrl = "/app/opportunities?" + new URLSearchParams({ ...(term.trim() ? { query: term.trim() } : {}), ...(uf ? { state: uf } : {}) }).toString();
 
   return (
@@ -188,12 +189,22 @@ export function Dashboard({
 
       <section aria-labelledby="dashboard-priorities">
         <h3 id="dashboard-priorities" className="mb-3 font-bold text-[#102B4E]">Prazos e indicadores</h3>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          {metrics.map(m => <Link key={m.label} href={m.href} className="rounded-xl border border-[#cbdce8] bg-white p-4 shadow-sm transition hover:border-cyan-400 hover:shadow-md focus-visible:ring-2 focus-visible:ring-cyan-700">
-            <div className="flex items-center justify-between gap-2"><p className="text-sm text-slate-600">{m.label}</p><m.icon size={19} className="text-cyan-800" /></div>
-            <p className="mt-3 text-3xl font-bold text-[#102B4E]">{m.value == null ? "—" : m.value.toLocaleString("pt-BR")}</p>
-            <p className="mt-1 text-xs font-medium text-cyan-800">Ver oportunidades →</p>
-          </Link>)}
+        {loading && !summary && <p role="status" className="mb-2 text-sm text-slate-600">Atualizando indicadores…</p>}
+        {error && <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <span>{summary ? "Não foi possível atualizar os indicadores. Mostrando a última leitura." : "Indicadores indisponíveis no momento."}</span>
+          <button type="button" onClick={onRetry} className="font-semibold underline">Tentar novamente</button>
+        </div>}
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-busy={loading || undefined}>
+          {metrics.map(m => {
+            const className = "rounded-xl border border-[#cbdce8] bg-white p-4 shadow-sm";
+            const content = <>
+              <div className="flex items-center justify-between gap-2"><p className="text-sm text-slate-600">{m.label}</p><m.icon size={19} className="text-cyan-800" /></div>
+              <p className="mt-3 text-3xl font-bold text-[#102B4E]">{m.value == null ? "—" : m.value.toLocaleString("pt-BR")}</p>
+              {m.href && <p className="mt-1 text-xs font-medium text-cyan-800">Ver oportunidades →</p>}
+            </>;
+            return m.href ? <Link key={m.label} href={m.href} className={className + " transition hover:border-cyan-400 hover:shadow-md focus-visible:ring-2 focus-visible:ring-cyan-700"}>{content}</Link>
+              : <div key={m.label} className={className}>{content}</div>;
+          })}
         </div>
         <p className="mt-2 text-xs text-slate-500">As faixas de vencimento não se sobrepõem. “Novas na base” significa registros adicionados ao OrbeEdital nas últimas 24h, não necessariamente publicados hoje.</p>
       </section>
@@ -203,13 +214,15 @@ export function Dashboard({
           <h3 id="dashboard-actions" className="font-bold text-[#102B4E]">Prioridades para você</h3>
           <Link href="/app/agenda" className="text-sm font-semibold text-cyan-800">Abrir agenda →</Link>
         </div>
-        {urgentFavorites.length ? <div className="mt-3 space-y-2">{urgentFavorites.slice(0,5).map(item =>
+        {favoritesLoading ? <p className="mt-3 text-sm text-slate-600">Carregando favoritos…</p> : !favorites && favoritesError ? <p className="mt-3 text-sm text-slate-600">Não foi possível carregar os favoritos.</p> : !favoriteBounds ? <p className="mt-3 text-sm text-slate-600">A faixa de prazos dos favoritos ainda não está disponível.</p> : urgentFavorites.length ? <div className="mt-3 space-y-2">{urgentFavorites.slice(0,5).map(item =>
           <Link key={item.id} href={`/app/opportunities/${item.id}`} className="flex flex-wrap justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm hover:bg-amber-100">
             <span className="font-semibold text-[#102B4E]">{item.title}</span><span className="text-amber-900">Prazo: {date(item.proposalDeadline)}</span>
           </Link>)}</div> : <p className="mt-3 text-sm text-slate-600">Nenhum favorito com prazo nos próximos 7 dias. Salve oportunidades para acompanhar seus vencimentos aqui.</p>}
         <div className="mt-5 border-t border-slate-100 pt-4">
           <h4 className="text-sm font-bold text-[#102B4E]">Alterações registradas nos favoritos</h4>
-          {favoriteChanges.length ? (
+          {favoriteChangesLoading ? <p className="mt-2 text-sm text-slate-600">Carregando alterações…</p>
+          : !favoriteChanges && favoriteChangesError ? <p className="mt-2 text-sm text-slate-600">Não foi possível carregar as alterações.</p>
+          : favoriteChanges?.length ? (
             <div className="mt-2 space-y-2">
               {favoriteChanges.slice(0, 5).map(change => (
                 <Link key={change.id} href={`/app/opportunities/${change.opportunityId}`} className="block rounded-lg border border-cyan-100 bg-cyan-50 px-3 py-2 hover:bg-cyan-100">
@@ -229,11 +242,11 @@ export function Dashboard({
           <div><h3 className="font-bold text-[#102B4E]">Publicações recentes</h3><p className="mt-1 text-xs text-slate-500">Licitações abertas ordenadas pela data de publicação oficial, da mais recente para a mais antiga.</p></div>
           <Link href="/app/opportunities" className="text-sm font-semibold text-cyan-800">Ver todas →</Link>
         </div>
-        {recommendations?.items?.length ? <><div className="space-y-2 px-5 pt-4">{recommendations.items.map(item => <div key={item.id} className="text-xs text-cyan-900"><Link href={`/app/opportunities/${item.id}`} className="font-semibold hover:underline">{item.title}</Link><p className="mt-1 text-slate-600">Correspondência: {item.matchReasons.length ? item.matchReasons.join(", ") : item.matchBasis} · {item.state ?? "UF não informada"} · Prazo: {date(item.proposalDeadline)}</p></div>)}</div></> : <div className="p-5 text-sm text-slate-600">{recommendations?.configured ? "Nenhuma oportunidade compatível identificada na base sincronizada." : <Link href="/app/profile" className="font-semibold text-cyan-800">Configurar perfil da empresa →</Link>}</div>}
+        {recommendationsLoading ? <p className="p-5 text-sm text-slate-600">Carregando recomendações…</p> : !recommendations && recommendationsError ? <p className="p-5 text-sm text-slate-600">Não foi possível carregar as recomendações.</p> : recommendations?.items?.length ? <><div className="space-y-2 px-5 pt-4">{recommendations.items.map(item => <div key={item.id} className="text-xs text-cyan-900"><Link href={`/app/opportunities/${item.id}`} className="font-semibold hover:underline">{item.title}</Link><p className="mt-1 text-slate-600">Correspondência: {item.matchReasons.length ? item.matchReasons.join(", ") : item.matchBasis} · {item.state ?? "UF não informada"} · Prazo: {date(item.proposalDeadline)}</p></div>)}</div></> : <div className="p-5 text-sm text-slate-600">{recommendations?.configured ? "Nenhuma oportunidade compatível identificada na base sincronizada." : <Link href="/app/profile" className="font-semibold text-cyan-800">Configurar perfil da empresa →</Link>}</div>}
       </section>
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-600">
-        <span>Base nacional: {Number(summary?.open ?? 0).toLocaleString("pt-BR")} oportunidades abertas</span>
-        <span>Última sincronização registrada: {lastSync ? dateTime(lastSync) : "não informada"}</span>
+        <span>Base nacional: {summary?.open == null ? "—" : summary.open.toLocaleString("pt-BR") + (summary.open === 1 ? " oportunidade aberta" : " oportunidades abertas")}</span>
+        <span>Última sincronização registrada: {summary?.lastSyncAt ? dateTime(summary.lastSyncAt) : summary ? "não informada" : "—"}</span>
       </div>
     </div>
   );

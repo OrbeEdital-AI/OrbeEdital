@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, Route, Switch, useLocation, useSearch } from "wouter";
 import {
-  Activity,
   Bell,
   Building2,
-  CalendarDays,
   CalendarRange,
   CheckCircle2,
   Database,
@@ -107,9 +105,10 @@ export default function Portal() {
   });
   const resumePlan = trpc.billing.resumePlan.useQuery(undefined, { enabled: !!auth.user && emailVerified && !accessReady && !subscriptionAccess.isPending });
   const notificationSummary = trpc.notifications.list.useQuery(undefined, { enabled: !!auth.user && emailVerified && accessReady, refetchInterval: 60000 });
-  const summary = trpc.dashboard.summary.useQuery(undefined, {
+  const summary = trpc.dashboard.indicators.useQuery(undefined, {
     enabled: !!auth.user && emailVerified && accessReady && path === "/app",
     retry: false,
+    staleTime: 30_000,
   });
   const recommendations = trpc.dashboard.recommendations.useQuery(undefined, { enabled: !!auth.user && emailVerified && accessReady && path === "/app" });
   const handleExplicitSearch = async () => { await recordSearch.mutateAsync(); };
@@ -303,15 +302,6 @@ export default function Portal() {
           : path.includes("opportunities/")
             ? "Detalhe da oportunidade"
             : "Visão geral");
-  const cards = summary.data
-    ? [
-        { label: "Encerram hoje", value: summary.data.closingToday, icon: CalendarDays, color: "text-rose-700 bg-rose-50" },
-        { label: "Próximos 1–3 dias", value: summary.data.closing1to3, icon: CalendarDays, color: "text-amber-700 bg-amber-50" },
-        { label: "De 4 a 7 dias", value: summary.data.closing4to7, icon: CalendarDays, color: "text-cyan-700 bg-cyan-50" },
-        { label: "Novas na base (24h)", value: summary.data.new24h, icon: Activity, color: "text-emerald-700 bg-emerald-50" },
-      ]
-    : [];
-
   return (
     <div className="min-h-screen bg-[#edf3f8] text-[#18344d] md:flex">
       {mobileMenuOpen && <button aria-label="Fechar menu" className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[2px] md:hidden" onClick={() => setMobileMenuOpen(false)} type="button" />}
@@ -502,11 +492,15 @@ export default function Portal() {
                 summary={summary.data}
                 loading={summary.isLoading}
                 error={summary.error?.message}
-                cards={cards}
-                recent={(summary.data?.recent ?? []) as AnyOpportunity[]}
-                favorites={(favorites.data ?? []) as AnyOpportunity[]}
+                favorites={favorites.data as AnyOpportunity[] | undefined}
+                favoritesLoading={favorites.isLoading}
+                favoritesError={favorites.error?.message}
                 recommendations={recommendations.data}
-                favoriteChanges={favoriteChanges.data ?? []}
+                recommendationsLoading={recommendations.isLoading}
+                recommendationsError={recommendations.error?.message}
+                favoriteChanges={favoriteChanges.data}
+                favoriteChangesLoading={favoriteChanges.isLoading}
+                favoriteChangesError={favoriteChanges.error?.message}
                 savedSearches={dashboardSavedSearches.data ?? []}
                 onRetry={() => summary.refetch()}
               />
