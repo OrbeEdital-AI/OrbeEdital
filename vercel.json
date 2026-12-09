@@ -7,8 +7,64 @@
   },
   "rewrites": [
     {
-      "source": "/((?!api/|sitemap\\.xml$|robots\\.txt$|google2bdc9a989f18be22\\.html$).*)",
-      "destination": "/index.html"
+      "source": "/plans",
+      "destination": "/seo-pages/plans.html"
+    },
+    {
+      "source": "/terms",
+      "destination": "/seo-pages/terms.html"
+    },
+    {
+      "source": "/privacy",
+      "destination": "/seo-pages/privacy.html"
+    },
+    {
+      "source": "/guias/como-encontrar-licitacoes-abertas",
+      "destination": "/seo-pages/encontrar-licitacoes.html"
+    },
+    {
+      "source": "/guias/como-acompanhar-editais-do-pncp",
+      "destination": "/seo-pages/acompanhar-pncp.html"
+    },
+    {
+      "source": "/app",
+      "destination": "/spa-shell.html"
+    },
+    {
+      "source": "/app/:path*",
+      "destination": "/spa-shell.html"
+    },
+    {
+      "source": "/admin",
+      "destination": "/spa-shell.html"
+    },
+    {
+      "source": "/admin/:path*",
+      "destination": "/spa-shell.html"
+    },
+    {
+      "source": "/login",
+      "destination": "/spa-shell.html"
+    },
+    {
+      "source": "/register",
+      "destination": "/spa-shell.html"
+    },
+    {
+      "source": "/verify-email",
+      "destination": "/spa-shell.html"
+    },
+    {
+      "source": "/forgot-password",
+      "destination": "/spa-shell.html"
+    },
+    {
+      "source": "/reset-password",
+      "destination": "/spa-shell.html"
+    },
+    {
+      "source": "/pix-payment",
+      "destination": "/spa-shell.html"
     }
   ],
   "headers": [

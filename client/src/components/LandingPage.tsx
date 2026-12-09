@@ -14,10 +14,6 @@ import {
 } from "lucide-react";
 import BrandMark from "./BrandMark";
 
-export type LandingPageProps = {
-  onGetStarted: () => void;
-  onLogin?: () => void;
-};
 
 const features = [
   {
@@ -46,7 +42,7 @@ const highlights = [
   "Acesso aos detalhes para conferência no portal oficial",
 ];
 
-export function LandingPage({ onGetStarted, onLogin }: LandingPageProps) {
+export function LandingPage() {
   return (
     <main className="min-h-screen overflow-hidden bg-white text-slate-800">
       <header className="sticky top-0 z-40 border-b border-slate-200/70 bg-white/90 backdrop-blur-xl">
@@ -55,14 +51,12 @@ export function LandingPage({ onGetStarted, onLogin }: LandingPageProps) {
             <BrandMark />
           </a>
           <nav aria-label="Navegação principal" className="flex items-center gap-3 sm:gap-7">
-            {onLogin && (
-              <button className="rounded-full px-3 py-2 text-sm font-semibold text-[#153454] transition hover:bg-slate-100" onClick={onLogin} type="button">
+              <a className="rounded-full px-3 py-2 text-sm font-semibold text-[#153454] transition hover:bg-slate-100" href="/login">
                 Entrar
-              </button>
-            )}
-            <button className="inline-flex items-center gap-2 rounded-full bg-[#0c3153] px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-950/10 transition hover:-translate-y-0.5 hover:bg-[#16466f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-600 sm:px-5" onClick={onGetStarted} type="button">
+              </a>
+            <a className="inline-flex items-center gap-2 rounded-full bg-[#0c3153] px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-950/10 transition hover:-translate-y-0.5 hover:bg-[#16466f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-600 sm:px-5" href="/plans">
               Ver planos <ArrowRight aria-hidden="true" size={16} />
-            </button>
+            </a>
           </nav>
         </div>
       </header>
@@ -79,15 +73,15 @@ export function LandingPage({ onGetStarted, onLogin }: LandingPageProps) {
               INTELIGÊNCIA EM COMPRAS PÚBLICAS
             </div>
             <h1 className="text-[2.65rem] font-bold leading-[1.08] tracking-[-0.045em] sm:text-5xl lg:text-[3.8rem]">
-              O próximo edital da sua empresa pode estar <span className="bg-gradient-to-r from-cyan-300 to-teal-200 bg-clip-text text-transparent">mais perto.</span>
+              Encontre <span className="bg-gradient-to-r from-cyan-300 to-teal-200 bg-clip-text text-transparent">licitações públicas</span> para sua empresa.
             </h1>
             <p className="mt-7 max-w-xl text-base leading-8 text-slate-300 sm:text-lg">
-              Descubra oportunidades de compras públicas em uma experiência mais simples. Pesquise, filtre e organize editais com informações de fontes oficiais.
+              Pesquise editais do PNCP e do Compras.gov.br em um só lugar. Filtre por palavra-chave, estado e fonte, e confira os prazos no portal oficial.
             </p>
             <div className="mt-9 flex flex-col gap-3 sm:flex-row">
-              <button className="group inline-flex items-center justify-center gap-3 rounded-full bg-gradient-to-r from-cyan-400 to-teal-300 px-7 py-4 font-bold text-[#08253d] shadow-xl shadow-cyan-950/30 transition hover:-translate-y-1 hover:shadow-cyan-900/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white" onClick={onGetStarted} type="button">
+              <a className="group inline-flex items-center justify-center gap-3 rounded-full bg-gradient-to-r from-cyan-400 to-teal-300 px-7 py-4 font-bold text-[#08253d] shadow-xl shadow-cyan-950/30 transition hover:-translate-y-1 hover:shadow-cyan-900/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white" href="/plans">
                 Começar agora <ArrowRight aria-hidden="true" size={18} className="transition group-hover:translate-x-1" />
-              </button>
+              </a>
             </div>
             <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3 text-xs text-slate-400">
               <span className="inline-flex items-center gap-2"><ShieldCheck size={15} className="text-teal-300" /> Fontes oficiais identificadas</span>
@@ -177,7 +171,7 @@ export function LandingPage({ onGetStarted, onLogin }: LandingPageProps) {
             <p className="text-xs font-bold uppercase tracking-[.2em] text-cyan-700">Simples para começar</p>
             <h2 className="mt-4 text-3xl font-bold leading-tight tracking-tight text-[#102f4d] sm:text-4xl">Sua busca por oportunidades começa aqui.</h2>
             <p className="mt-5 text-base leading-7 text-slate-600">Escolha um plano, crie sua conta e conclua o pagamento. O portal é liberado após a confirmação da assinatura.</p>
-            <button className="mt-8 inline-flex items-center gap-2 rounded-full bg-[#0c3153] px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-950/10 transition hover:-translate-y-0.5 hover:bg-[#16466f]" onClick={onGetStarted} type="button">Ver planos <ArrowRight size={17} /></button>
+            <a className="mt-8 inline-flex items-center gap-2 rounded-full bg-[#0c3153] px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-950/10 transition hover:-translate-y-0.5 hover:bg-[#16466f]" href="/plans">Ver planos <ArrowRight size={17} /></a>
           </div>
           <div className="rounded-[1.75rem] border border-slate-200 bg-white p-6 shadow-xl shadow-slate-900/5 sm:p-8">
             <div className="space-y-6">
@@ -211,7 +205,17 @@ export function LandingPage({ onGetStarted, onLogin }: LandingPageProps) {
             <h2 className="mt-3 text-3xl font-bold leading-tight tracking-tight sm:text-4xl">Encontre novas possibilidades para sua empresa.</h2>
             <p className="mt-4 text-sm leading-7 text-slate-300">Conheça o OrbeEdital e organize sua jornada de busca por oportunidades públicas.</p>
           </div>
-          <button className="inline-flex shrink-0 items-center gap-3 rounded-full bg-gradient-to-r from-cyan-400 to-teal-300 px-7 py-4 font-bold text-[#08253d] shadow-xl shadow-black/20 transition hover:-translate-y-1" onClick={onGetStarted} type="button">Ver planos <ArrowRight size={18} /></button>
+          <a className="inline-flex shrink-0 items-center gap-3 rounded-full bg-gradient-to-r from-cyan-400 to-teal-300 px-7 py-4 font-bold text-[#08253d] shadow-xl shadow-black/20 transition hover:-translate-y-1" href="/plans">Ver planos <ArrowRight size={18} /></a>
+        </div>
+      </section>
+
+      <section aria-labelledby="guias-licitacoes" className="border-y border-slate-200 bg-slate-50 px-5 py-12 sm:px-8">
+        <div className="mx-auto max-w-7xl">
+          <h2 id="guias-licitacoes" className="text-2xl font-bold text-[#102B4E]">Guias para fornecedores</h2>
+          <ul className="mt-5 grid gap-3 sm:grid-cols-2">
+            <li><a className="block rounded-xl border border-slate-200 bg-white p-4 font-semibold text-cyan-900 hover:underline" href="/guias/como-encontrar-licitacoes-abertas">Como encontrar licitações abertas</a></li>
+            <li><a className="block rounded-xl border border-slate-200 bg-white p-4 font-semibold text-cyan-900 hover:underline" href="/guias/como-acompanhar-editais-do-pncp">Como acompanhar editais do PNCP</a></li>
+          </ul>
         </div>
       </section>
 

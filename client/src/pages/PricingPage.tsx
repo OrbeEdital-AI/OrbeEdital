@@ -21,9 +21,10 @@ export default function PricingPage() {
     onSuccess: ({ checkoutUrl }) => window.location.assign(checkoutUrl),
     onError: error => toast.error(error.message),
   });
-  const resumeCode = new URLSearchParams(window.location.search).get("resume");
-  const selectedCode = new URLSearchParams(window.location.search).get("plan");
-  const checkoutError = new URLSearchParams(window.location.search).get("checkoutError");
+  const params = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+  const resumeCode = params.get("resume");
+  const selectedCode = params.get("plan");
+  const checkoutError = params.get("checkoutError");
   const comparisonFeatures = Array.from(new Set((plans.data ?? []).flatMap(plan => plan.features ?? [])));
 
   return (

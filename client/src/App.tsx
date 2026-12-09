@@ -1,3 +1,5 @@
+import { GUIDE_PATHS, ProcurementGuide } from "@/pages/ProcurementGuide";
+import { SITE, publicMetadata } from "@/seo/publicPages";
 import { useEffect } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -142,26 +144,23 @@ function AdminAlias() {
 function SeoMetadata() {
   const [location] = useLocation();
   useEffect(() => {
-    const pages: Record<string, [string, string]> = {
-      "/": ["OrbeEdital — Licitações Públicas em Todo o Brasil", "Pesquise licitações públicas, pregões eletrônicos e oportunidades de compras governamentais em fontes oficiais."],
-      "/plans": ["Planos e assinaturas | OrbeEdital", "Conheça os planos de pesquisa e acompanhamento de licitações do OrbeEdital."],
-      "/terms": ["Termos de Uso | OrbeEdital", "Consulte os termos e condições de uso do OrbeEdital."],
-      "/privacy": ["Política de Privacidade | OrbeEdital", "Conheça a política de privacidade do OrbeEdital."]
-    };
     const path = location.replace(/\/$/, "") || "/";
-    const page = pages[path];
-    function meta(name: string, content: string) {
-      let el = document.head.querySelector<HTMLMetaElement>('meta[name="' + name + '"]');
-      if (!el) { el = document.createElement("meta"); el.name = name; document.head.appendChild(el); }
+    const page = publicMetadata(path);
+    function meta(name: string, content: string, attribute = "name") {
+      let el = document.head.querySelector<HTMLMetaElement>(`meta[${attribute}="${name}"]`);
+      if (!el) { el = document.createElement("meta"); el.setAttribute(attribute, name); document.head.appendChild(el); }
       el.content = content;
     }
-    document.title = page?.[0] ?? "OrbeEdital";
-    meta("description", page?.[1] ?? "Portal OrbeEdital");
+    document.title = page?.title ?? "OrbeEdital";
+    meta("description", page?.description ?? "Portal OrbeEdital");
     meta("robots", page ? "index, follow" : "noindex, nofollow");
+    meta("og:title", document.title, "property");
+    meta("og:description", page?.description ?? "Portal OrbeEdital", "property");
+    meta("og:url", page ? SITE + path : SITE + "/", "property");
     let canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (page) {
       if (!canonical) { canonical = document.createElement("link"); canonical.rel = "canonical"; document.head.appendChild(canonical); }
-      canonical.href = "https://orbeedital.vercel.app" + path;
+      canonical.href = SITE + path;
     } else { canonical?.remove(); }
   }, [location]);
   return null;
@@ -171,6 +170,8 @@ function Router() {
   return <Switch>
     <Route path="/" component={Home}/>
     <Route path="/plans" component={PricingPage}/>
+    <Route path={GUIDE_PATHS.search}><ProcurementGuide kind="search"/></Route>
+    <Route path={GUIDE_PATHS.tracking}><ProcurementGuide kind="tracking"/></Route>
     <Route path="/pix-payment" component={PixPaymentPage}/>
     <Route path="/login"><AuthRoute initialMode="login"/></Route>
     <Route path="/register"><AuthRoute initialMode="register"/></Route>
