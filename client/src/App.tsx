@@ -139,6 +139,34 @@ function AdminAlias() {
   return <div className="grid min-h-screen place-items-center text-slate-500">Abrindo administração…</div>;
 }
 
+function SeoMetadata() {
+  const [location] = useLocation();
+  useEffect(() => {
+    const pages: Record<string, [string, string]> = {
+      "/": ["OrbeEdital — Licitações Públicas em Todo o Brasil", "Pesquise licitações públicas, pregões eletrônicos e oportunidades de compras governamentais em fontes oficiais."],
+      "/plans": ["Planos e assinaturas | OrbeEdital", "Conheça os planos de pesquisa e acompanhamento de licitações do OrbeEdital."],
+      "/terms": ["Termos de Uso | OrbeEdital", "Consulte os termos e condições de uso do OrbeEdital."],
+      "/privacy": ["Política de Privacidade | OrbeEdital", "Conheça a política de privacidade do OrbeEdital."]
+    };
+    const path = location.replace(/\/$/, "") || "/";
+    const page = pages[path];
+    function meta(name: string, content: string) {
+      let el = document.head.querySelector<HTMLMetaElement>('meta[name="' + name + '"]');
+      if (!el) { el = document.createElement("meta"); el.name = name; document.head.appendChild(el); }
+      el.content = content;
+    }
+    document.title = page?.[0] ?? "OrbeEdital";
+    meta("description", page?.[1] ?? "Portal OrbeEdital");
+    meta("robots", page ? "index, follow" : "noindex, nofollow");
+    let canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (page) {
+      if (!canonical) { canonical = document.createElement("link"); canonical.rel = "canonical"; document.head.appendChild(canonical); }
+      canonical.href = "https://orbeedital.vercel.app" + path;
+    } else { canonical?.remove(); }
+  }, [location]);
+  return null;
+}
+
 function Router() {
   return <Switch>
     <Route path="/" component={Home}/>
@@ -170,5 +198,5 @@ function Router() {
 }
 
 export default function App() {
-  return <ErrorBoundary><ThemeProvider defaultTheme="light"><TooltipProvider><Toaster/><Router/></TooltipProvider></ThemeProvider></ErrorBoundary>;
+  return <ErrorBoundary><ThemeProvider defaultTheme="light"><TooltipProvider><Toaster/><SeoMetadata/><Router/></TooltipProvider></ThemeProvider></ErrorBoundary>;
 }
