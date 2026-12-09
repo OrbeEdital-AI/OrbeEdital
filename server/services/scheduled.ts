@@ -12,6 +12,7 @@ import { syncConnector } from "./ingestion";
 import { buildPncpRetryPlan, collectScheduledPncp, type PncpRetryPlan } from "./pncpScheduled";
 import { authenticatedPncpRetry, claimPncpRetry, queuePncpRetry } from "./pncpRetryDispatch";
 import { refreshTrackedPncp } from "./trackedPncp";
+import { runTrackedEmailPilot, trackedEmailConfig, TRACKED_EMAIL_ENTITY } from "./trackedEmailPilot";
 import { runRadarEmailPilot } from "./radarEmailPilot";
 import { dispatchDeadlineNotifications } from "./deadlineNotifications";
 
@@ -159,6 +160,13 @@ export async function handleScheduledSync(req: Request) {
     await getDb().insert(auditLogs).values({
       action: "source.follow.checked", entityType: "connector", entityId: "pncp", details: tracked,
     }).catch(() => undefined);
+    const email = trackedEmailConfig();
+    if (email) waitUntil((async () => {
+      const details = await runTrackedEmailPilot().catch(() => ({ status: "failed", count: 0 }));
+      await getDb().insert(auditLogs).values({
+        action: "source.follow.email.checked", actorUserId: email.userId, entityType: TRACKED_EMAIL_ENTITY, details,
+      }).catch(() => undefined);
+    })());
     await getDb().insert(auditLogs).values({ action: "source.items.indexed", entityType: "connector", entityId: "pncp", details: result }).catch(() => undefined);
     return { status: "indexed" as const, ...result };
   }

@@ -5,16 +5,16 @@ import { getDb } from "../db";
 import { parsePncpProposalInstant } from "./ingestion";
 import { getPlanUsageSummary } from "./planLimits";
 import { sendTransactionalEmail } from "./email";
+import { isPilotEmail } from "./pilotRecipient";
 
 const DAY = 86400000;
 const ZONE = "America/Sao_Paulo";
-const PILOT_DIGEST = "1e961293f90b2bdf7658c2e075b7cea0093f2ae8d3b38d78c65f3b0287959ae0";
 const ENTITY = "radar_email_pilot";
 const RESERVED = "orbe_ai.radar_email.reserved";
 const ROUND_RESERVED = "orbe_ai.radar_email.round_reserved";
 const CONTROL = /^(\d{14})-1-(\d{6,})\/(\d{4})$/;
 const MAIN_SOURCES = ["pncp","compras.gov.br"];
-export const isPilotEmail = (email: string) => createHash("sha256").update(email.trim().toLowerCase()).digest("hex") === PILOT_DIGEST;
+export { isPilotEmail };
 
 const normalize = (value: string) => value.toLowerCase().normalize("NFD").replace(/\p{M}/gu,"").replace(/[^a-z0-9]+/g," ").trim();
 const generic = new Set(["material","materiais","equipamento","equipamentos","produto","produtos","servico","servicos","diversos","geral","publico","publica","tecnologia","educacao"]);

@@ -1,11 +1,12 @@
 import { and, eq, exists, or, gte, isNull, sql } from "drizzle-orm";
-import { favorites, notifications, opportunities, opportunityHistory } from "../../drizzle/schema";
+import { auditLogs, favorites, notifications, opportunities, opportunityHistory } from "../../drizzle/schema";
 import { normalizeProcurementStatus } from "../connectors/presentation";
 import { getDb } from "../db";
+import { officialTrackedEmailFields, trackedEmailConfig, TRACKED_EMAIL_ENTITY, TRACKED_EMAIL_QUEUED } from "./trackedEmailPilot";
 
 type Json = Record<string, unknown>;
 type Document = { id: string; title: string; publishedAt: string };
-type Snapshot = { deadline: Date | null; status: string | null; revision: string | null };
+type Snapshot = { opening: Date | null; deadline: Date | null; status: string | null; revision: string | null };
 type Change = { eventType: string; summary: string; previousValues: Json; newValues: Json };
 type Opportunity = typeof opportunities.$inferSelect;
 
@@ -45,7 +46,7 @@ export function parseTrackedSnapshot(payload: unknown, control: string): Snapsho
   const deadline = pncpDate(raw.dataEncerramentoProposta);
   if (!deadline && status === "unknown") return null;
   return {
-    deadline, status: status === "unknown" ? null : status,
+    opening: pncpDate(raw.dataAberturaProposta), deadline, status: status === "unknown" ? null : status,
     revision: pncpDate(raw.dataAtualizacaoGlobal ?? raw.dataAtualizacao)?.toISOString() ?? null,
   };
 }
@@ -162,7 +163,9 @@ export async function refreshTrackedPncp(limit = 6, fetcher: typeof fetch = fetc
     ))
     .orderBy(sql`coalesce(${opportunities.rawData}->'pncpFollow'->>'attemptedAt', '')`, opportunities.id)
     .limit(Math.min(TRACKED_PNCP_MAX_PER_RUN, Math.max(1, limit)));
-  const observedAt = new Date().toISOString();
+  const observedNow = new Date();
+  const observedAt = observedNow.toISOString();
+  const emailPilot = trackedEmailConfig();
   let checked = 0, deadlineChecks = 0, statusChecks = 0, documentChecks = 0, changed = 0, failed = 0;
   const detailErrors: Partial<Record<ReadFailure, number>> = {};
   const documentErrors: Partial<Record<ReadFailure, number>> = {};
@@ -205,6 +208,13 @@ export async function refreshTrackedPncp(limit = 6, fetcher: typeof fetch = fetc
             title: `Atualização no edital: ${current.title.slice(0, 180)}`,
             message: change.summary, href: `/app/opportunities/${row.id}`,
           })));
+          if (fresh && emailPilot && watchers.some(watcher => watcher.userId === emailPilot.userId)) {
+            const fields = officialTrackedEmailFields(change, fresh, observedNow);
+            if (fields.length) await tx.insert(auditLogs).values({
+              actorUserId: emailPilot.userId, action: TRACKED_EMAIL_QUEUED, entityType: TRACKED_EMAIL_ENTITY,
+              entityId: row.id, details: { control: row.controlNumber, fields },
+            });
+          }
         }
         return {
           detail: !!fresh, deadline: !!fresh?.deadline, status: !!fresh?.status, docs: !!documents,
