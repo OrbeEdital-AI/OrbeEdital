@@ -183,7 +183,7 @@ export async function runRadarEmailPilot(runs: Array<Record<string,unknown>>, no
   const selected = await db.transaction(async tx=>{
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${ENTITY}),hashtext(${owner.id}))`);
     const seen=await tx.select({control:auditLogs.entityId}).from(auditLogs).where(and(
-      eq(auditLogs.actorUserId,owner.id),eq(auditLogs.action,RESERVED),
+      eq(auditLogs.actorUserId,owner.id),inArray(auditLogs.action,[RESERVED,"orbe_ai.radar_email.test_professional_layout.accepted"]),
       eq(auditLogs.entityType,ENTITY),inArray(auditLogs.entityId,matches.map(m=>m.control))));
     const sent = new Set(seen.map(r=>r.control));
     const fresh = new Map<string,Match>();

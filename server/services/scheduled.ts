@@ -223,10 +223,18 @@ export async function handleScheduledSync(req: Request) {
         await getDb().insert(auditLogs).values({ action: "source.schedule.pncp.retry_enqueue_failed", entityType: "connector", entityId: "pncp" }).catch(() => undefined);
       });
     }
-    if (process.env.ORBE_RADAR_EMAIL_PILOT_MODE && performance.now()-mainStarted < 120_000) {
-      waitUntil(runRadarEmailPilot(runs).then(result => {
+    if (["send","dry-run"].includes(process.env.ORBE_RADAR_EMAIL_PILOT_MODE ?? "")) {
+      const timeAvailable = performance.now()-mainStarted < 120_000;
+      const roundAt = new Date().toISOString();
+      const work = timeAvailable ? runRadarEmailPilot(runs).catch(() => ({status:"failed"}))
+        : Promise.resolve({status:"deferred_time_budget"});
+      waitUntil(work.then(async result => {
+        await getDb().insert(auditLogs).values({
+          action:"orbe_ai.radar_email.round",entityType:"radar_email_pilot",
+          details:{...result,roundAt},
+        }).catch(() => console.error("[radar-email-pilot] audit failed"));
         console.info("[radar-email-pilot]", result.status);
-      }).catch(() => console.error("[radar-email-pilot] failed")));
+      }));
     }
     return { status: "synchronized" as const, scheduler: "supabase_cron", runs, notifications: notificationSummary };
   }
