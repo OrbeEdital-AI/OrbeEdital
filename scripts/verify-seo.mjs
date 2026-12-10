@@ -9,7 +9,7 @@ const text = n => all(n).filter(x=>x.nodeName==="#text").map(x=>x.value).join(""
 const vercel = JSON.parse(await readFile("vercel.json","utf8"));
 const urls = [...(await read("sitemap.xml")).matchAll(/<loc>([^<]+)<\/loc>/g)].map(m=>new URL(m[1]));
 const titles = new Set(), descriptions = new Set();
-assert.equal(urls.length, 6);
+assert.equal(urls.length, 9);
 for (const url of urls) {
   assert.equal(url.origin, "https://orbeedital.vercel.app");
   const path = url.pathname;
@@ -28,6 +28,11 @@ for (const url of urls) {
 assert.equal(titles.size,urls.length);
 assert.equal(descriptions.size,urls.length);
 const home = await read("index.html");
+const homeLinks = all(parse(home)).filter(x=>x.tagName==="a");
+for (const path of ["/terms", "/privacy", "/cancelamento", "/transparencia", "/seguranca"]) {
+  assert.ok(urls.some(url=>url.pathname===path), path);
+  assert.ok(homeLinks.some(a=>attrs(a).href===path && text(a).trim()), path);
+}
 const icon = all(parse(home)).filter(x=>x.tagName==="link" && attrs(x).rel==="icon");
 assert.equal(icon.length,1);
 assert.equal(attrs(icon[0]).href,"/favicon-96x96.png");
@@ -48,4 +53,4 @@ for (const x of ["/app", "/app/:path*", "/app/admin", "/login", "/register", "/p
   if (x==="/app/admin") continue;
   assert.equal(vercel.rewrites.find(y=>y.source===x)?.destination,"/spa-shell.html");
 }
-console.log("SEO verificado: títulos e descrições exclusivos, 6 páginas com conteúdo e canonical, links públicos, rotas privadas e página 404.");
+console.log("SEO verificado: títulos e descrições exclusivos, 9 páginas com conteúdo e canonical, links públicos, rotas privadas e página 404.");

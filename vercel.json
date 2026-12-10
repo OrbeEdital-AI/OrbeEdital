@@ -19,6 +19,18 @@
       "destination": "/seo-pages/privacy.html"
     },
     {
+      "source": "/cancelamento",
+      "destination": "/seo-pages/cancelamento.html"
+    },
+    {
+      "source": "/transparencia",
+      "destination": "/seo-pages/transparencia.html"
+    },
+    {
+      "source": "/seguranca",
+      "destination": "/seo-pages/seguranca.html"
+    },
+    {
       "source": "/guias/como-encontrar-licitacoes-abertas",
       "destination": "/seo-pages/encontrar-licitacoes.html"
     },

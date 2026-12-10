@@ -86,6 +86,7 @@ export function BillingPage() {
         <p className="mt-1 text-sm leading-6 text-cyan-950">
           Escolha o plano ideal para monitorar licitações. Os limites são compartilhados pelos usuários da mesma empresa e o consumo de pesquisas é renovado a cada mês.
         </p>
+        <a className="mt-2 inline-block text-sm font-semibold text-cyan-800 underline underline-offset-2" href="/cancelamento">Renovação, cancelamento e reembolso</a>
       </section>
 
       {(plans.data ?? []).some(plan => plan.monthlyPriceCents > 0 && plan.monthlyPriceCents < 9900) && <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"><strong>Atenção aos preços cadastrados:</strong> há valores mensais abaixo de R$ 99,00. Confirme com a administração se são preços de teste antes de contratar. O checkout utilizará o valor atualmente cadastrado no sistema.</div>}

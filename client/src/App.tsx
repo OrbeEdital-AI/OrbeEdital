@@ -1,3 +1,4 @@
+import { TrustPage } from "@/pages/TrustPages";
 import { GUIDE_PATHS, ProcurementGuide } from "@/pages/ProcurementGuide";
 import { SITE, publicMetadata } from "@/seo/publicPages";
 import { useEffect } from "react";
@@ -191,6 +192,9 @@ function Router() {
     <Route path="/app/*" component={Portal}/>
     <Route path="/terms"><LegalPage kind="terms"/></Route>
     <Route path="/privacy"><LegalPage kind="privacy"/></Route>
+    <Route path="/cancelamento"><TrustPage kind="cancelamento"/></Route>
+    <Route path="/transparencia"><TrustPage kind="transparencia"/></Route>
+    <Route path="/seguranca"><TrustPage kind="seguranca"/></Route>
     <Route path="/admin" component={AdminAlias}/>
     <Route path="/admin/*" component={AdminAlias}/>
     <Route path="/404" component={NotFound}/>

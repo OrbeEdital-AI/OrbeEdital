@@ -20,6 +20,21 @@ export const PUBLIC_PAGES = {
     description: "Saiba como o OrbeEdital trata dados pessoais e como entrar em contato para exercer seus direitos.",
     output: "seo-pages/privacy.html",
   },
+  "/cancelamento": {
+    title: "Cancelamento, renovação e reembolso | OrbeEdital",
+    description: "Saiba como solicitar cancelamento, como funcionam cartão recorrente e Pix manual e onde pedir reembolso.",
+    output: "seo-pages/cancelamento.html",
+  },
+  "/transparencia": {
+    title: "Transparência das fontes | OrbeEdital",
+    description: "Conheça as fontes de licitações, os horários de coleta e como conferir ou reportar divergências nos editais.",
+    output: "seo-pages/transparencia.html",
+  },
+  "/seguranca": {
+    title: "Segurança da informação | OrbeEdital",
+    description: "Veja como proteger sua conta no OrbeEdital e onde reportar suspeitas ou problemas de segurança.",
+    output: "seo-pages/seguranca.html",
+  },
   "/guias/como-encontrar-licitacoes-abertas": {
     title: "Como encontrar licitações abertas: guia para fornecedores | OrbeEdital",
     description: "Aprenda a localizar editais abertos, filtrar por produto e região e conferir o prazo de envio de propostas na fonte oficial.",

@@ -1,3 +1,4 @@
+import { trustLinks } from "@/pages/TrustPages";
 import {
   ArrowRight,
   Bookmark,
@@ -222,10 +223,12 @@ export function LandingPage() {
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-col gap-5 px-5 py-8 sm:px-8 md:flex-row md:items-center md:justify-between">
           <BrandMark className="scale-90 origin-left" />
-          <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs font-medium text-slate-500">
-            <a href="/terms" className="transition hover:text-cyan-700">Termos e Condições de Uso</a>
-            <a href="/privacy" className="transition hover:text-cyan-700">Política de Privacidade</a>
-          </div>
+          <nav aria-label="Transparência e políticas" className="text-sm text-slate-600">
+            <p className="font-semibold text-[#102B4E]">Transparência e políticas</p>
+            <ul className="mt-2 flex max-w-xl flex-wrap gap-x-5 gap-y-2">
+              {trustLinks.map(item => <li key={item.href}><a href={item.href} className="inline-flex min-h-8 items-center underline-offset-2 hover:text-cyan-800 hover:underline">{item.label}</a></li>)}
+            </ul>
+          </nav>
           <div className="max-w-md text-xs leading-5 text-slate-500 md:text-right">
             <p className="font-semibold text-slate-600">Pesquisa e organização de oportunidades em compras públicas.</p>
             <p className="mt-1">© {new Date().getFullYear()} OrbeEdital. Todos os direitos reservados.</p>
