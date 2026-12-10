@@ -34,7 +34,19 @@ describe("Coleta: etapas e avanço comprovado", () => {
     expect(html).toContain("Próxima página: 2");
     expect(html).toContain("Pregão eletrônico");
     expect(html).toContain("Novos no catálogo");
-    expect(html).toContain("Histórico de importações e tentativas");
+    expect(html).toContain("Histórico das execuções");
+  });
+  it("diferencia as frequências e dá destaque aos novos registros da retomada", () => {
+    const withReplay: CollectionCoverage = { ...sample,
+      publicationReplay: { status: "queued", processing: false, page: 14, total: 113, pageSize: 50, attempts: 0,
+        availableAt: 0, fetched: 600, inserted: 600, updated: 0, updatedAt: now, from: "20261208", to: "20261210" } };
+    const html = renderToStaticMarkup(<CollectionCoverageView data={withReplay} onRefresh={() => {}}/>);
+    expect(html.indexOf("Retomada extra do PNCP")).toBeLessThan(html.indexOf("Coleta regular · de 6 em 6 horas"));
+    expect(html).toContain("A cada 5 min, até 2 páginas.");
+    expect(html).toContain("14 de 113");
+    expect(html).toMatch(/Novos no catálogo<.*?>600/);
+    expect(html).toContain("Só a retomada extra");
+    expect(html).not.toContain('<details open=""');
   });
   it("não chama última página de cobertura integral", () => {
     const result = summarizeCoverageRun({ ...base, effectiveStartPage: 167, lastPage: 167 }, "completed", 0, null);
