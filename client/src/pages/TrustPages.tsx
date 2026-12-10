@@ -48,7 +48,7 @@ const pages = {
       <Section title="Fontes principais">
         <ul className="list-disc space-y-2 pl-5 marker:text-cyan-700">
           <li><a className={linkStyle} href="https://pncp.gov.br/">Portal Nacional de Contratações Públicas (PNCP)</a>: publicações e consultas de propostas abertas.</li>
-          <li><a className={linkStyle} href="https://www.gov.br/compras/pt-br/acesso-a-informacao/dados-abertos">Compras.gov.br – Dados Abertos</a>: publicações da base oficial de compras do governo.</li>
+          <li><a className={linkStyle} href="https://www.gov.br/compras/pt-br/cidadao/portal-de-dados-abertos/portal-de-dados-abertos">Compras.gov.br – Dados Abertos</a>: publicações da base oficial de compras do governo.</li>
         </ul>
         <p>O OrbeRadar complementa a busca. Um aviso em análise ainda não é uma oportunidade publicada. Antes da publicação automática pelo Radar, o sistema verifica a situação, o prazo de propostas e se o processo já consta no catálogo, conforme a evidência disponível na fonte oficial.</p>
       </Section>
