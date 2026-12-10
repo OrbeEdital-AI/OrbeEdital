@@ -126,7 +126,7 @@ export function SavedSearches() {
               <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700">{selected.filters.source === "pncp" ? "PNCP" : selected.filters.source === "compras.gov.br" ? "Compras.gov.br" : "Todas as fontes"}</span>
               {!opening && (scan.done || resultCount > 0) && <span className="rounded-full bg-slate-100 px-2.5 py-1 font-semibold text-slate-800">{resultCount.toLocaleString("pt-BR")} {resultCount === 1 ? "resultado" : "resultados"}{scan.done ? "" : " até aqui"}</span>}
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-slate-600">A busca aceita variações dos termos. Use <strong>material OR construção</strong> para encontrar um termo ou outro e <strong>“material de construção”</strong> entre aspas para a frase exata.</p>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">A busca pode encontrar a frase exata ou variações dos termos pesquisados.</p>
           </div>
           {opening || (!visibleItems.length && fetching) ? <div role="status" className="mt-3 rounded-lg bg-slate-50 px-3 py-4 text-sm text-slate-700">
             <div className="flex items-center gap-2"><LoaderCircle size={16} aria-hidden="true" className="animate-spin text-cyan-800"/>
