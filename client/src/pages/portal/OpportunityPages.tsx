@@ -271,6 +271,8 @@ export function SearchPanel({
 }) {
   const [draft, setDraft] = useState(query);
   const [searchName, setSearchName] = useState("");
+  const savedTerm = draft.trim();
+  const canSave = savedTerm.length > 0 && savedTerm.length <= 160;
   const [submitting, setSubmitting] = useState(false);
   const utils = trpc.useUtils();
   const save = trpc.savedSearches.create.useMutation({
@@ -312,6 +314,7 @@ export function SearchPanel({
           <input
             className="w-full rounded-lg border border-slate-300 py-2.5 pl-10 pr-3 text-sm outline-none focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
             placeholder="Objeto, órgão, CNPJ ou processo"
+            maxLength={160}
             value={draft}
             onChange={e => setDraft(e.target.value)}
           />
@@ -369,32 +372,31 @@ export function SearchPanel({
           {submitting ? "Validando…" : "Buscar"}
         </button>
       </form>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <input
-          aria-label="Nome da pesquisa salva"
-          className="max-w-xs rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          placeholder="Nome para salvar esta busca"
-          value={searchName}
-          onChange={e => setSearchName(e.target.value)}
-        />
-        <button
-          disabled={!searchName.trim() || save.isPending}
-          className="rounded-lg border border-cyan-800 px-3 py-2 text-sm font-semibold text-cyan-900 disabled:opacity-50"
-          onClick={() =>
-            save.mutate({
-              name: searchName.trim(),
-              criteria: {
-                query: draft.trim() || query.trim() || searchName.trim(),
-                state: state || undefined,
-                source: source || undefined,
-                onlyOpen: true,
-              },
-            })
-          }
-        >
-          {save.isPending ? "Salvando…" : "Salvar pesquisa"}
-        </button>
-        <Link href="/app/opportunities/saved-searches" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-[#102B4E] hover:bg-white">Pesquisas salvas</Link>
+      <div className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+        <p className="break-words text-sm text-slate-700">
+          {savedTerm ? <>Termo que será salvo: <strong className="text-[#102B4E]">{savedTerm}</strong></> : "Digite a palavra-chave no campo de busca para salvar a pesquisa."}
+        </p>
+        <details className="text-sm">
+          <summary className="cursor-pointer text-cyan-900">Dar outro nome à pesquisa (opcional)</summary>
+          <label className="mt-2 block text-slate-700" htmlFor="saved-search-name">Nome de identificação</label>
+          <input id="saved-search-name" className="mt-1 w-full max-w-xs rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            placeholder="Ex.: Equipamentos para escolas" maxLength={100} value={searchName} onChange={e => setSearchName(e.target.value)}/>
+          <p className="mt-1 text-xs text-slate-600">O nome não altera a palavra-chave pesquisada.</p>
+        </details>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" disabled={!canSave || save.isPending}
+            className="rounded-lg border border-cyan-800 px-3 py-2 text-sm font-semibold text-cyan-900 disabled:opacity-50"
+            onClick={() => {
+              if (!canSave || save.isPending) return;
+              save.mutate({
+                name: searchName.trim() || savedTerm.slice(0, 100).trim(),
+                criteria: { query: savedTerm, state: state || undefined, source: source || undefined, onlyOpen: true },
+              });
+            }}>
+            {save.isPending ? "Salvando…" : "Salvar pesquisa"}
+          </button>
+          <Link href="/app/opportunities/saved-searches" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-[#102B4E] hover:bg-white">Pesquisas salvas</Link>
+        </div>
         <p className="text-xs text-slate-500">
           Os resultados refletem apenas a janela sincronizada; confirme os
           detalhes no edital oficial.

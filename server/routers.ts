@@ -440,12 +440,13 @@ export const appRouter = router({
   savedSearches: router({
     list: protectedProcedure.query(({ ctx }) => listSavedSearches(ctx.user.id)),
     create: protectedProcedure.input(z.object({ name: z.string().trim().min(1).max(100), criteria: z.record(z.string(), z.unknown()) })).mutation(async ({ input, ctx }) => {
+      const query = typeof input.criteria.query === "string" ? input.criteria.query.trim() : "";
+      if (!query || query.length > 160) throw new TRPCError({ code: "BAD_REQUEST", message: "Informe a palavra-chave da pesquisa, com até 160 caracteres." });
       if (ctx.user.role === "user") {
         try { await ensureCanSaveSearch(ctx.user.id); }
         catch (error) { throw new TRPCError({ code: "FORBIDDEN", message: error instanceof Error ? error.message : "Limite de pesquisas salvas atingido." }); }
       }
-      const query = typeof input.criteria.query === "string" ? input.criteria.query.trim() : "";
-      return saveSearch(ctx.user.id, input.name, { ...input.criteria, query: query || input.name });
+      return saveSearch(ctx.user.id, input.name, { ...input.criteria, query });
     }),
     delete: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ input, ctx }) => deleteSavedSearch(ctx.user.id, input.id)),
   }),
