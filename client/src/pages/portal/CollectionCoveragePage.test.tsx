@@ -1,0 +1,46 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { summarizeCoverageCursors, summarizeCoverageRun, type CollectionCoverage } from "../../../../server/services/collectionCoverage";
+import { CollectionCoverageView } from "./CollectionCoveragePage";
+
+const now = new Date("2026-12-10T12:15:00Z");
+const base = { mode: "open", openLane: "urgent", openModalityCode: 6, openDeadline: "20261214",
+  effectiveStartPage: 1, lastPage: 1, pagesFetched: 1, reportedTotalPages: 167, pageSize: 50, skipped: 2 };
+const summary = summarizeCoverageRun(base, "completed", 0, null);
+const sample: CollectionCoverage = {
+  checkedAt: now,
+  sources: [{ code: "pncp", enabled: true, lastRunAt: now, scheduled: { at: now, action: "source.schedule.completed" } }],
+  cursors: summarizeCoverageCursors({ urgent: { cursors: { "6": { page: 2, deadline: "20261214" } } } }, "20261210"),
+  runs: [{ ...summary, id: "fixture", source: "pncp", status: "completed", startedAt: now, finishedAt: now, fetched: 50, updated: 13, inserted: 35, errorCount: 0 }],
+};
+describe("Coleta: etapas e avanço comprovado", () => {
+  it("não confunde 1 de 167 páginas com cobertura completa", () => {
+    expect(summary.coverage).toBe("partial");
+    const html = renderToStaticMarkup(<CollectionCoverageView data={sample} onRefresh={() => {}}/>);
+    expect(html).toContain("Cobertura incompleta nesta consulta");
+    expect(html).toContain("Última página lida: 1 de 167.");
+    expect(html).toContain("Próxima página: 2");
+    expect(html).toContain("Pregão eletrônico");
+    expect(html).toContain("Novos no catálogo");
+    expect(html).toContain("Histórico de importações e tentativas");
+  });
+  it("não chama última página de cobertura integral", () => {
+    const result = summarizeCoverageRun({ ...base, effectiveStartPage: 167, lastPage: 167 }, "completed", 0, null);
+    expect(result.coverage).toBe("last-page");
+    expect(result.pagesFetched).toBe(1);
+  });
+  it("distingue ausência de total, timeout e múltiplas modalidades", () => {
+    expect(summarizeCoverageRun({ ...base, reportedTotalPages: null }, "completed", 0, null).coverage).toBe("unknown");
+    const failed = summarizeCoverageRun({ ...base, automatedPncpRetry: true }, "failed", 1, "timeout");
+    expect(failed).toMatchObject({ errorCode: "timeout", automaticRetry: true, coverage: "unknown" });
+    expect(summarizeCoverageRun({ ...base, mode: "publication", modalityCodes: [3, 5] }, "completed", 0, null).totalPages).toBeNull();
+    expect(summarizeCoverageRun(base, "failed", 1, "erro com detalhes privados").errorCode).toBe("other");
+  });
+  it("não chama janela vencida de próxima coleta e só retorna campos próprios", () => {
+    expect(summarizeCoverageCursors({ coverage: { cursors: {
+      "6": { page: 3, deadline: "20261209", pageSize: 25, notExported: true },
+      fake: { page: 4, deadline: "20261211" },
+      "7": { page: -2, deadline: "20261211" },
+    } } }, "20261210")).toEqual([{ lane: "coverage", modality: 6, page: 3, deadline: "20261209", expired: true, recordsPerPage: 25 }]);
+  });
+});

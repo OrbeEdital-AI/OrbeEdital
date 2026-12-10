@@ -1,3 +1,4 @@
+import { CollectionCoveragePage } from "@/pages/portal/CollectionCoveragePage";
 import { licitaSystemSources } from "../../../shared/radarSources";
 import { AdminPagination } from "./portal/common";
 import { Fragment, useEffect, useMemo, useState } from "react";
@@ -28,13 +29,14 @@ function adminErrorMessage(error: unknown): string {
   return "Não foi possível concluir a operação. Tente novamente ou entre em contato com o suporte.";
 }
 
-type Section = "radar" | "overview" | "customers" | "sources" | "finance" | "permissions" | "audit" | "settings" | "support" | "ia";
+type Section = "cobertura" | "radar" | "overview" | "customers" | "sources" | "finance" | "permissions" | "audit" | "settings" | "support" | "ia";
 
 // Uma única entrada por tela existente: agrupamento por objetivo, sem rotas duplicadas.
 const navGroups: { title: string; items: { id: Section; label: string; icon: typeof LayoutDashboard }[] }[] = [
   { title: "Operação de dados", items: [
     { id: "overview", label: "Visão geral", icon: LayoutDashboard },
     { id: "sources", label: "Fontes, sincronizações e agendamentos", icon: Database },
+    { id: "cobertura", label: "Cobertura das coletas", icon: LayoutDashboard },
     { id: "radar", label: "OrbeRadar", icon: Search },
   ]},
   { title: "Clientes e suporte", items: [
@@ -57,6 +59,7 @@ const nav = navGroups.flatMap(group => group.items);
 const sectionRoles: Record<Section, readonly string[]> = {
   overview: ["superadmin", "admin", "source_operator"],
   sources: ["superadmin", "admin", "source_operator"],
+  cobertura: ["superadmin", "admin", "source_operator"],
   radar: ["superadmin"],
   customers: ["superadmin"],
   permissions: ["superadmin"],
@@ -75,6 +78,7 @@ const sectionDescriptions: Record<Section, string> = {
   customers: "Consulte contas, verificação de e-mail, papéis e sessões dos usuários.",
   radar: "Descoberta de oportunidades e publicação de registros confirmados no catálogo.",
   sources: "Acompanhe integrações ativas, fontes desativadas, agendamentos e execuções.",
+  cobertura: "Acompanhe as consultas, páginas alcançadas, importações e pontos de retomada.",
   finance: "Consulte os registros financeiros disponíveis e identifique integrações pendentes.",
   permissions: "Entenda os papéis existentes e os limites de acesso aplicados no servidor.",
   audit: "Rastreie operações administrativas registradas e seus responsáveis.",
@@ -532,6 +536,7 @@ export default function AdminConsole() {
         {section === "overview" && <AdminOverview isAdmin={true} role={me.role} onOpenSources={() => selectSection("sources")}/>}
         {section === "customers" && <CustomerDirectory/>}
         {section === "sources" && <SourcesPage isAdmin={true}/>}
+        {section === "cobertura" && <CollectionCoveragePage/>}
         {section === "radar" && <RadarPilotPage/>}
         {section === "finance" && <FinancePage isAdmin={true}/>}
         {section === "permissions" && <PermissionsPage/>}

@@ -1,3 +1,4 @@
+import { getCollectionCoverage } from "./services/collectionCoverage";
 import { runRadarLicitaSystem } from "./services/orberadar-licitasystem";
 import { trackedPncpUrls } from "./services/trackedPncp";
 import { previewLicitaCon, probeCandidateSource } from "./connectors/candidate-sources";
@@ -699,6 +700,7 @@ export const appRouter = router({
         return updated;
       }),
     }),
+    collectionCoverage: sourceOperatorProcedure.query(() => getCollectionCoverage()),
     recentRuns: sourceOperatorProcedure.query(() => getDb().select({ run: syncRuns, sourceName: connectors.name }).from(syncRuns).innerJoin(connectors, eq(syncRuns.connectorId, connectors.id)).orderBy(desc(syncRuns.startedAt)).limit(100)),
     reconcileRefund: financeProcedure.input(z.object({ paymentId: z.string().trim().min(1).max(100) })).mutation(async ({ input, ctx }) => {
       try {
