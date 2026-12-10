@@ -246,8 +246,10 @@ export const appRouter = router({
       cursor: z.object({ id: z.string().uuid(), publishedAt: z.string().datetime().nullable(), snapshot: z.string().datetime() }).optional(),
       smallerBatch: z.boolean().optional(),
     })).query(async ({ input, ctx }) => {
+      const userId = ctx.user?.id;
+      if (!userId) throw new TRPCError({ code: "UNAUTHORIZED" });
       try {
-        return await searchSavedOpportunityPage(input, ctx.user.id, input.cursor, input.smallerBatch);
+        return await searchSavedOpportunityPage(input, userId, input.cursor, input.smallerBatch);
       } catch (cause) {
         if (isSavedSearchDatabaseTimeout(cause)) {
           throw new TRPCError({ code: "TIMEOUT", message: "A busca completa excedeu o tempo de espera. Tente novamente.", cause });

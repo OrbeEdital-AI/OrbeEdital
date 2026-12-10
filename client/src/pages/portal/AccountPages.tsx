@@ -56,7 +56,8 @@ export function SavedSearches() {
   const selected = opening ?? active;
   const visibleItems = scan.items;
   const fetching = Boolean(opening || (canRead && !results.isError));
-  const timedOut = results.error?.data?.code === "TIMEOUT" || results.error?.cause?.name === "TimeoutError";
+  const failureCause = results.error && "cause" in results.error ? results.error.cause : undefined;
+  const timedOut = results.error?.data?.code === "TIMEOUT" || (failureCause instanceof Error && failureCause.name === "TimeoutError");
   const searchError = timedOut ? "Este lote demorou além do esperado. A busca pode continuar do mesmo ponto." : results.error?.message;
   const retry = () => {
     if (timedOut && !scan.small) setScan(old => ({ ...old, small: true }));
