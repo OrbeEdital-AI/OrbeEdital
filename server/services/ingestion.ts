@@ -20,6 +20,7 @@ export type SyncInput = {
   maxRetries?: number;
   retryFastNetwork?: boolean;
   automatedPncpRetry?: boolean;
+  isolatedPublicationReplay?: boolean;
   scheduledPublicationWindow?: { from: string; to: string };
   supplementalOpenProposals?: boolean;
   mode?: "publication" | "open";
@@ -171,7 +172,8 @@ function dateOnly(date: Date, compact: boolean): string {
 }
 
 export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {}) {
-  await ensureBuiltInConnectors();
+  const replay = input.isolatedPublicationReplay === true;
+  if (!replay) await ensureBuiltInConnectors();
   const db = getDb();
   const [source] = await db.select().from(connectors).where(eq(connectors.code, sourceCode)).limit(1);
   if (!source) throw new Error("Fonte não cadastrada.");
@@ -183,7 +185,13 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
 
   const daysBack = Math.min(120, Math.max(1, input.daysBack ?? 7));
   const scheduledWindow = input.scheduledPublicationWindow;
-  if (scheduledWindow && (sourceCode !== "pncp" || mode !== "publication" || input.supplementalOpenProposals !== false || input.startPage !== 1 || !/^\d{8}$/.test(scheduledWindow.from) || !/^\d{8}$/.test(scheduledWindow.to))) throw new Error("Janela agendada do PNCP inválida.");
+  if (replay && (!scheduledWindow || scheduledWindow.from !== "20261208" || scheduledWindow.to !== "20261210" ||
+      input.modalityCodes?.length !== 1 || input.modalityCodes[0] !== 8 || input.maxPages !== 1 ||
+      input.allPages || (input.pageSize !== 50 && input.pageSize !== 25) ||
+      !Number.isSafeInteger(input.startPage) || input.startPage! < 2 || input.startPage! > 500)) {
+    throw new Error("Retomada PNCP fora do lote aprovado.");
+  }
+  if (scheduledWindow && (sourceCode !== "pncp" || mode !== "publication" || input.supplementalOpenProposals !== false || (!replay && input.startPage !== 1) || !/^\d{8}$/.test(scheduledWindow.from) || !/^\d{8}$/.test(scheduledWindow.to))) throw new Error("Janela agendada do PNCP inválida.");
   if (input.cnpj && !/^\d{14}$/.test(input.cnpj)) throw new Error("CNPJ deve conter 14 dígitos.");
   if ((input.publicationFrom || input.publicationTo) && (!input.cnpj || sourceCode !== "pncp" || mode !== "publication")) throw new Error("Período específico exige recuperação PNCP por CNPJ.");
   if ([input.publicationFrom, input.publicationTo].some(value => value && !/^\d{8}$/.test(value))) throw new Error("Datas devem usar yyyyMMdd.");
@@ -232,9 +240,9 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
   }
   const runStartedAt = new Date();
   const queryConcurrency = sourceCode === "compras.gov.br" ? 3 : 1;
-  const runMetadata = { ...(input.automatedPncpRetry ? { automatedPncpRetry: true } : {}), daysBack, modalityCodes, maxPages, allPages, pageSize, mode, queryConcurrency, effectiveStartPage, publicationFrom, publicationTo, cnpj: input.cnpj ?? null, ...(mode === "open" ? { openDeadline, openModalityCode: input.openModalityCode ?? null, openLane: input.openLane ?? null } : {}) };
+  const runMetadata = { ...(replay ? { publicationReplay: true } : {}), ...(input.automatedPncpRetry ? { automatedPncpRetry: true } : {}), daysBack, modalityCodes, maxPages, allPages, pageSize, mode, queryConcurrency, effectiveStartPage, publicationFrom, publicationTo, cnpj: input.cnpj ?? null, ...(mode === "open" ? { openDeadline, openModalityCode: input.openModalityCode ?? null, openLane: input.openLane ?? null } : {}) };
   const [run] = await db.insert(syncRuns).values({ connectorId: source.id, status: "running", startedAt: runStartedAt, metadata: runMetadata }).returning();
-  await db.update(connectors).set({ status: "running", lastRunAt: runStartedAt, updatedAt: new Date() }).where(eq(connectors.id, source.id));
+  if (!replay) await db.update(connectors).set({ status: "running", lastRunAt: runStartedAt, updatedAt: new Date() }).where(eq(connectors.id, source.id));
 
   let fetched = 0;
   let inserted = 0;
@@ -254,7 +262,7 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
           const pages = sourceCode === "pncp"
             ? mode === "open"
               ? await searchPncpOpen({ dataFinal: openDeadline!, codigoModalidadeContratacao: modalityCode, cnpj: input.cnpj, page: effectiveStartPage, maxPages, allPages, tamanhoPagina: pageSize, timeoutMs: input.timeoutMs, maxRetries: input.maxRetries })
-              : await searchPncp({ dataInicial: publicationFrom, dataFinal: publicationTo, codigoModalidadeContratacao: modalityCode!, cnpj: input.cnpj, page: effectiveStartPage, maxPages, allPages, tamanhoPagina: pageSize, timeoutMs: input.timeoutMs, maxRetries: input.maxRetries, retryFastNetwork: input.retryFastNetwork })
+              : await searchPncp({ dataInicial: publicationFrom, dataFinal: publicationTo, codigoModalidadeContratacao: modalityCode!, cnpj: input.cnpj, page: effectiveStartPage, maxPages, allPages, tamanhoPagina: pageSize, timeoutMs: input.timeoutMs, maxRetries: input.maxRetries, retryFastNetwork: input.retryFastNetwork, verifyReplayPage: replay })
             : await searchCompras({ dataPublicacaoPncpInicial: dateOnly(from, false), dataPublicacaoPncpFinal: dateOnly(now, false), codigoModalidade: modalityCode!, page: 1, maxPages, allPages, tamanhoPagina: pageSize });
           return { modalityCode, pages, error: null as unknown };
         } catch (error) {
@@ -295,6 +303,10 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
               skipped++;
               continue;
             }
+            if (replay) {
+              next.openingDate = parsePncpProposalInstant(record.proposalOpensAt);
+              next.proposalDeadline = parsePncpProposalInstant(record.proposalClosesAt);
+            }
             seenSourceKeys.add(next.sourceKey);
             if (next.controlNumber) seenControlNumbers.add(next.controlNumber);
             prepared.push({ record, next });
@@ -325,6 +337,12 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
               ?? (next.controlNumber ? existingByControlNumber.get(next.controlNumber) : undefined);
             if (!existing) {
               inserts.push(next);
+              continue;
+            }
+
+            if (replay && existing.lastSourceUpdateAt &&
+                (!next.lastSourceUpdateAt || next.lastSourceUpdateAt < existing.lastSourceUpdateAt)) {
+              skipped++;
               continue;
             }
 
@@ -476,7 +494,7 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
       console.warn("[ingestion] partial page coverage", { sourceCode, mode, finalPage, finalTotalPages, nextPage: finalPage + 1 });
     }
     await db.update(syncRuns).set({ status: "completed", finishedAt: new Date(), fetchedCount: fetched, insertedCount: inserted, updatedCount: updated, errorCount: failures.length, metadata: { ...runMetadata, pagesFetched, pageStats, lastPage: finalPage, reportedTotalPages: finalTotalPages, incompleteCoverage, nextPage: incompleteCoverage ? finalPage + 1 : 1, reportedTotalRecords: hasReportedTotal ? reportedTotalRecords : null, skipped } }).where(eq(syncRuns.id, run.id));
-    await db.update(connectors).set({ status: "active", importedCount: source.importedCount + inserted, errorCount: source.errorCount, lastError: null, averageDurationMs: duration, nextRunAt: new Date(Date.now() + source.frequencySeconds * 1000), updatedAt: new Date() }).where(eq(connectors.id, source.id));
+    if (!replay) await db.update(connectors).set({ status: "active", importedCount: source.importedCount + inserted, errorCount: source.errorCount, lastError: null, averageDurationMs: duration, nextRunAt: new Date(Date.now() + source.frequencySeconds * 1000), updatedAt: new Date() }).where(eq(connectors.id, source.id));
     // A busca por data de publicação não reencontra licitações antigas reabertas.
     // Em toda coleta PNCP automática, complementar com propostas abertas,
     // independentemente da data original de publicação. A paginação desse
@@ -516,7 +534,7 @@ export async function syncConnector(sourceCode: SourceCode, input: SyncInput = {
     const duration = Date.now() - durationStart;
     const errorCode = error instanceof ConnectorError ? `${error.code}${error.status ? `_${error.status}` : ""}` : "sync_failed";
     await db.update(syncRuns).set({ status: "failed", finishedAt: new Date(), fetchedCount: fetched, insertedCount: inserted, updatedCount: updated, errorCount: 1, errorSummary: errorCode, metadata: { ...runMetadata, pagesFetched, pageStats, reportedTotalRecords: hasReportedTotal ? reportedTotalRecords : null, skipped } }).where(eq(syncRuns.id, run.id));
-    await db.update(connectors).set({ status: "error", errorCount: source.errorCount + 1, lastError: errorCode, averageDurationMs: duration, updatedAt: new Date() }).where(eq(connectors.id, source.id));
+    if (!replay) await db.update(connectors).set({ status: "error", errorCount: source.errorCount + 1, lastError: errorCode, averageDurationMs: duration, updatedAt: new Date() }).where(eq(connectors.id, source.id));
     throw new Error(`Falha ao consultar a fonte oficial (${errorCode}).`);
   }
 }

@@ -8,7 +8,7 @@ const base = { mode: "open", openLane: "urgent", openModalityCode: 6, openDeadli
   effectiveStartPage: 1, lastPage: 1, pagesFetched: 1, reportedTotalPages: 167, pageSize: 50, skipped: 2 };
 const summary = summarizeCoverageRun(base, "completed", 0, null);
 const sample: CollectionCoverage = {
-  checkedAt: now,
+  checkedAt: now, publicationReplay: null,
   sources: [{ code: "pncp", enabled: true, lastRunAt: now, scheduled: { at: now, action: "source.schedule.completed" } }],
   cursors: summarizeCoverageCursors({ urgent: { cursors: { "6": { page: 2, deadline: "20261214" } } } }, "20261210"),
   runs: [{ ...summary, id: "fixture", source: "pncp", status: "completed", startedAt: now, finishedAt: now, fetched: 50, updated: 13, inserted: 35, errorCount: 0 }],

@@ -1,3 +1,4 @@
+import { readPublicationReplay } from "./pncpPublicationReplay";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { auditLogs, connectors, syncRuns } from "../../drizzle/schema";
 import { getDb } from "../db";
@@ -27,7 +28,7 @@ export function summarizeCoverageRun(metaInput: unknown, status: string, errorCo
     from: mode === "publication" ? ymd(m.publicationFrom) : null, to: mode === "publication" ? ymd(m.publicationTo) : null,
     firstPage: positive(m.effectiveStartPage), lastPage, totalPages, pagesFetched,
     recordsPerPage: positive(m.pageSize), skipped: count(m.skipped),
-    automaticRetry: m.automatedPncpRetry === true, coverage, errorCode } as const;
+    automaticRetry: m.automatedPncpRetry === true, publicationReplay: m.publicationReplay === true, coverage, errorCode } as const;
 }
 
 export function summarizeCoverageCursors(raw: unknown, today: string) {
@@ -50,7 +51,7 @@ export async function getCollectionCoverage() {
     cursors: sql<unknown>`${connectors.configuration} -> 'pncpOpenBatches'`,
   }).from(connectors).where(inArray(connectors.code, ["pncp", "compras.gov.br"]));
   const now = new Date();
-  const [history, scheduled] = await Promise.all([Promise.all(sources.map(async source => {
+  const [history, scheduled, publicationReplay] = await Promise.all([Promise.all(sources.map(async source => {
     const rows = await db.select({
       id: syncRuns.id, status: syncRuns.status, startedAt: syncRuns.startedAt, finishedAt: syncRuns.finishedAt,
       fetched: syncRuns.fetchedCount, inserted: syncRuns.insertedCount, updated: syncRuns.updatedCount,
@@ -62,7 +63,8 @@ export async function getCollectionCoverage() {
         'publicationTo', ${syncRuns.metadata}->'publicationTo', 'effectiveStartPage', ${syncRuns.metadata}->'effectiveStartPage',
         'lastPage', ${syncRuns.metadata}->'lastPage', 'reportedTotalPages', ${syncRuns.metadata}->'reportedTotalPages',
         'pagesFetched', ${syncRuns.metadata}->'pagesFetched', 'pageSize', ${syncRuns.metadata}->'pageSize',
-        'skipped', ${syncRuns.metadata}->'skipped', 'automatedPncpRetry', ${syncRuns.metadata}->'automatedPncpRetry')`,
+        'skipped', ${syncRuns.metadata}->'skipped', 'automatedPncpRetry', ${syncRuns.metadata}->'automatedPncpRetry',
+        'publicationReplay', ${syncRuns.metadata}->'publicationReplay')`,
     }).from(syncRuns).where(eq(syncRuns.connectorId, source.id)).orderBy(desc(syncRuns.startedAt)).limit(60);
     return rows.map(({ metadata, errorSummary, ...run }) => ({
       ...run, source: source.code, ...summarizeCoverageRun(metadata, run.status, run.errorCount, errorSummary),
@@ -75,9 +77,9 @@ export async function getCollectionCoverage() {
         sql`${auditLogs.createdAt} >= now() - interval '14 days'`))
       .orderBy(desc(auditLogs.createdAt)).limit(1);
     return event ?? null;
-  }))]);
+  })), readPublicationReplay()]);
   return {
-    checkedAt: now,
+    checkedAt: now, publicationReplay,
     sources: sources.map(({ code, enabled, lastRunAt }, index) => ({ code, enabled, lastRunAt, scheduled: scheduled[index] ?? null })),
     cursors: summarizeCoverageCursors(sources.find(source => source.code === "pncp")?.cursors, now.toISOString().slice(0, 10).replaceAll("-", "")),
     runs: history.flat().sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime()),

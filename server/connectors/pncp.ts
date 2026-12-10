@@ -19,6 +19,7 @@ const SOURCE = "pncp" as const;
 const API_BASE = "https://pncp.gov.br/api/consulta";
 
 export interface PncpSearch extends PaginationOptions {
+  verifyReplayPage?: boolean;
   dataInicial: string; // yyyyMMdd
   dataFinal: string; // yyyyMMdd
   codigoModalidadeContratacao: number;
@@ -100,7 +101,7 @@ async function fetchPncpJson(url: URL, timeoutMs: number, maxRetries: number, re
 async function fetchPages(
   endpoint: "publicacao" | "proposta",
   baseParams: Record<string, string | number | undefined>,
-  options: PaginationOptions & { pageSize?: number },
+  options: PaginationOptions & { pageSize?: number; verifyReplayPage?: boolean },
 ): Promise<ConnectorPage<ProcurementRecord>[]> {
   const page = boundedInteger(options.page, 1, 1, Number.MAX_SAFE_INTEGER, "page", SOURCE);
   const allPages = options.allPages === true;
@@ -125,6 +126,13 @@ async function fetchPages(
     const { response, body } = await fetchPncpJson(url, timeoutMs, maxRetries, options.retryFastNetwork === true);
     const data = optionalArray(body.data);
     const totalPages = optionalNumber(body.totalPaginas);
+    if (options.verifyReplayPage) {
+      const returnedPage = optionalNumber(body.numeroPagina);
+      if (!data.length || data.length > pageSize || totalPages === null || !Number.isSafeInteger(totalPages) ||
+          totalPages < currentPage || totalPages > 500 || (returnedPage !== null && returnedPage !== currentPage)) {
+        throw new ConnectorError("Fonte não confirmou a página do lote de retomada.", "invalid_response", SOURCE);
+      }
+    }
     pages.push({
       source: SOURCE,
       items: data.map((row) => toRecord(row, url.toString())),

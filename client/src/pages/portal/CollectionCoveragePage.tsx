@@ -63,6 +63,7 @@ function RunDetails({ run, checkedAt }: { run: Run; checkedAt: Date }) {
   return <div className="grid gap-3 border-t border-slate-100 pt-3 text-sm text-slate-700 sm:grid-cols-2 lg:grid-cols-3">
     <div className="space-y-1">
       <RunState run={run} checkedAt={checkedAt}/>
+      {run.publicationReplay && <p className="font-semibold text-cyan-900">Retomada de publicações</p>}
       {run.automaticRetry && <p className="font-semibold text-cyan-900">Nova tentativa automática</p>}
       <p>Início: {timestamp(run.startedAt)}</p><p>Fim: {timestamp(run.finishedAt)}</p>
       <p>{window}</p>
@@ -85,10 +86,11 @@ export function CollectionCoverageView({ data, refreshing, onRefresh }: { data: 
   const size = 10;
   const pages = Math.max(1, Math.ceil(history.length / size));
   const visiblePage = Math.min(page, pages - 1);
-  const pncpRuns = data.runs.filter(r => r.source === "pncp");
+  const pncpRuns = data.runs.filter(r => r.source === "pncp" && !r.publicationReplay);
   const pncpPresent = data.sources.some(s => s.code === "pncp");
   const checkpoints = data.cursors.filter(c => !c.expired);
   const expired = data.cursors.length - checkpoints.length;
+  const replay = data.publicationReplay;
   return <div className="space-y-5">
     <div className={`${layout} flex flex-wrap items-center justify-between gap-3`}>
       <div><p className="font-semibold text-[#102B4E]">Da consulta à importação</p>
@@ -101,7 +103,7 @@ export function CollectionCoverageView({ data, refreshing, onRefresh }: { data: 
       <h2 id="coverage-sources" className="font-bold text-[#102B4E]">1. Fontes e rodadas automáticas</h2>
       {!data.sources.length && <p className="mt-3 text-sm text-slate-600">Nenhuma das fontes principais está cadastrada.</p>}
       <div className="mt-3 grid gap-3 sm:grid-cols-2">{data.sources.map(s => {
-        const latest = data.runs.find(r => r.source === s.code);
+        const latest = data.runs.find(r => r.source === s.code && !r.publicationReplay);
         return <div key={s.code} className="rounded-lg border p-3 text-sm">
           <p className="font-bold text-slate-900">{sourceName(s.code)} <span className="font-normal text-slate-600">· {s.enabled ? "Habilitada" : "Desativada"}</span></p>
           <p className="mt-1 text-slate-700">{s.scheduled ? `Última rodada automática registrada: ${timestamp(s.scheduled.at)}. Resultado inicial: ${s.scheduled.action.endsWith(".completed") ? "concluído" : s.scheduled.action.endsWith(".partial") ? "parcial" : "falhou"}.` : "Sem rodada automática registrada nos últimos 14 dias."}</p>
@@ -125,6 +127,14 @@ export function CollectionCoverageView({ data, refreshing, onRefresh }: { data: 
     <section aria-labelledby="coverage-cursors" className={layout}>
       <h2 id="coverage-cursors" className="font-bold text-[#102B4E]">3. Pontos de retomada do PNCP</h2>
       <p className="my-2 text-sm text-slate-600">Próximas páginas salvas pelo coletor de propostas abertas, por modalidade. O processo atual não registra uma fila por UF. Ausência de ponto salvo não comprova cobertura completa.</p>
+      {replay && <aside aria-label="Retomada do lote de dispensas" className="my-3 space-y-1 rounded-lg border border-cyan-200 bg-cyan-50 p-3 text-sm text-slate-800">
+        <p className="font-bold text-cyan-950">Retomada de publicações · Dispensa · rodada das 09h de 10/12</p>
+        <p>Janela de {calendar(replay.from)} a {calendar(replay.to)}. {replay.status === "complete" ? "Última página confirmada." : replay.status === "stopped" ? "Retomada interrompida; lote ainda incompleto." : replay.status === "retry" ? "Aguardando nova tentativa." : "Retomada em fila."}</p>
+        {replay.status !== "complete" && <p>Próxima página: {replay.page} de {replay.total} · até {replay.pageSize} registros por página.</p>}
+        {replay.status === "retry" && <p>Nova tentativa a partir de {timestamp(new Date(replay.availableAt))} (Brasília).</p>}
+        {replay.reason && <p>{replay.reason === "page_unconfirmed" ? "A última página não foi confirmada pela fonte." : replay.reason === "expired" ? "Prazo de retomada encerrado." : replay.reason === "too_many_attempts" ? "Limite de tentativas atingido." : errorLabel(replay.reason)}</p>}
+        <p>{number.format(replay.fetched)} recebidos · {number.format(replay.inserted)} novos · {number.format(replay.updated)} atualizados pela retomada.</p>
+      </aside>}
       {expired > 0 && <p className="my-2 text-sm text-amber-900">{expired} {expired === 1 ? "ponto salvo com janela vencida" : "pontos salvos com janela vencida"}, fora da lista abaixo.</p>}
       {checkpoints.length ? <ul className="grid gap-2 sm:grid-cols-2">{checkpoints.map(c =>
         <li className="rounded-lg border px-3 py-2 text-sm text-slate-700" key={`${c.lane}-${c.modality}`}><strong>{modalityName(c.modality)}</strong> · {c.lane === "urgent" ? "Urgente" : "Cobertura"}<br/>Próxima página: {c.page} · {c.recordsPerPage} por página · prazo até {calendar(c.deadline)}</li>
@@ -136,7 +146,7 @@ export function CollectionCoverageView({ data, refreshing, onRefresh }: { data: 
         <label className="text-sm font-medium text-slate-700">Fonte <select className="ml-2 rounded-md border p-2" value={source} onChange={e => { setSource(e.target.value); setPage(0); }}><option value="all">Todas</option>{data.sources.map(s => <option key={s.code} value={s.code}>{sourceName(s.code)}</option>)}</select></label>
       </div>
       {!history.length ? <p className="mt-4 text-sm text-slate-600">Nenhuma execução encontrada.</p> : <ul className="mt-3 space-y-2">{history.slice(visiblePage * size, (visiblePage + 1) * size).map(r => <li className="rounded-lg border px-3 py-2" key={r.id}>
-        <details><summary className="cursor-pointer py-1 text-sm font-semibold text-slate-900">{timestamp(r.startedAt)} · {sourceName(r.source)} · {stageName(r)}{r.automaticRetry ? " · Nova tentativa" : ""} <RunState run={r} checkedAt={data.checkedAt}/></summary>
+        <details><summary className="cursor-pointer py-1 text-sm font-semibold text-slate-900">{timestamp(r.startedAt)} · {sourceName(r.source)} · {stageName(r)}{r.publicationReplay ? " · Retomada" : ""}{r.automaticRetry ? " · Nova tentativa" : ""} <RunState run={r} checkedAt={data.checkedAt}/></summary>
           <RunDetails run={r} checkedAt={data.checkedAt}/></details>
       </li>)}</ul>}
       {pages > 1 && <nav aria-label="Páginas do histórico" className="mt-3 flex flex-wrap items-center gap-3 text-sm">

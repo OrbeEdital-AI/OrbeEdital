@@ -1,3 +1,4 @@
+import { runPublicationReplay } from "./pncpPublicationReplay";
 import { waitUntil } from "@vercel/functions";
 import { runRadarLicitaSystem } from "./orberadar-licitasystem";
 import { indexPncpItems } from "./pncpItemIndex";
@@ -152,6 +153,12 @@ export async function handleScheduledSync(req: Request) {
     return { status: "retry_accepted" as const };
   }
   const taskUid = await resolveScheduledTask(req);
+  if (req.query?.task === "pncp-publication-replay") {
+    if (taskUid !== "supabase-cron:all-sources" || req.method !== "POST" || process.env.VERCEL_ENV !== "production") {
+      throw new ScheduledAuthError("Publication replay callback rejected.");
+    }
+    return runPublicationReplay();
+  }
   if (taskUid === "supabase-cron:all-sources" && req.query?.task === "items") {
     const [result, tracked] = await Promise.all([
       indexPncpItems(80),
