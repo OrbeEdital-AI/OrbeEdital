@@ -398,8 +398,7 @@ export function SearchPanel({
           <Link href="/app/opportunities/saved-searches" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-[#102B4E] hover:bg-white">Pesquisas salvas</Link>
         </div>
         <p className="text-xs text-slate-500">
-          A busca aceita variações dos termos. Use <strong>material OR construção</strong> para encontrar um termo ou outro.
-          Para a frase exata, pesquise <strong>“material de construção”</strong> entre aspas. Confirme os detalhes no edital oficial.
+          A busca pode encontrar a frase exata ou variações dos termos pesquisados.
         </p>
       </div>
     </section>
