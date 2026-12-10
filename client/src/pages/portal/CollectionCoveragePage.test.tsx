@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { summarizeCoverageCursors, summarizeCoverageRun, type CollectionCoverage } from "../../../../server/services/collectionCoverage";
-import { CollectionCoverageView } from "./CollectionCoveragePage";
+import { CollectionCoverageView, collectionPollInterval } from "./CollectionCoveragePage";
 
 const now = new Date("2026-12-10T12:15:00Z");
 const base = { mode: "open", openLane: "urgent", openModalityCode: 6, openDeadline: "20261214",
@@ -14,6 +14,18 @@ const sample: CollectionCoverage = {
   runs: [{ ...summary, id: "fixture", source: "pncp", status: "completed", startedAt: now, finishedAt: now, fetched: 50, updated: 13, inserted: 35, errorCount: 0 }],
 };
 describe("Coleta: etapas e avanço comprovado", () => {
+  it("atualiza mais rápido durante a execução e mantém dados visíveis se a conexão cair", () => {
+    const at = now.getTime();
+    expect(collectionPollInterval(sample, false, at)).toBe(15_000);
+    const busy = { ...sample, runs: [{ ...sample.runs[0], status: "running" }] };
+    expect(collectionPollInterval(busy, false, at)).toBe(5_000);
+    expect(collectionPollInterval(busy, true, at)).toBe(15_000);
+    expect(collectionPollInterval(busy, false, at + 16 * 60_000)).toBe(15_000);
+    const html = renderToStaticMarkup(<CollectionCoverageView data={sample} disconnected onRefresh={() => {}}/>);
+    expect(html).toContain("Dados da última leitura");
+    expect(html).toContain("Última página lida: 1 de 167.");
+  });
+
   it("não confunde 1 de 167 páginas com cobertura completa", () => {
     expect(summary.coverage).toBe("partial");
     const html = renderToStaticMarkup(<CollectionCoverageView data={sample} onRefresh={() => {}}/>);

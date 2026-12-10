@@ -84,7 +84,10 @@ export async function readPublicationReplay() {
   const status = row && parseProgress(row.value);
   if (!status) return null;
   const { seedRun: _seedRun, ...safe } = status;
-  return { ...safe, updatedAt: row.updatedAt, from: window.from, to: window.to };
+  const leaseUntil = row.value.leaseUntil;
+  const processing = (status.status === "queued" || status.status === "retry") &&
+    numeric(leaseUntil, 0, 9_000_000_000_000) && leaseUntil > Date.now();
+  return { ...safe, processing, updatedAt: row.updatedAt, from: window.from, to: window.to };
 }
 
 export async function runPublicationReplay() {

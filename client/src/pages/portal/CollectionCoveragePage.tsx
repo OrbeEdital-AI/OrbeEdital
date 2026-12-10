@@ -6,7 +6,15 @@ import type { CollectionCoverage } from "../../../../server/services/collectionC
 type Run = CollectionCoverage["runs"][number];
 const layout = "rounded-xl border border-slate-200 bg-white p-4 sm:p-5";
 const date = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Recife" });
+const checkedTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "medium", timeZone: "America/Recife" });
 const number = new Intl.NumberFormat("pt-BR");
+export function collectionPollInterval(data: CollectionCoverage | undefined, failed: boolean, now = Date.now()) {
+  if (failed) return 15_000;
+  const replay = data?.publicationReplay;
+  if (replay?.processing || replay?.status === "queued" || (replay?.status === "retry" && replay.availableAt <= now + 15_000)) return 5_000;
+  if (data?.runs.some(run => run.status === "running" && now - run.startedAt.getTime() <= 900_000)) return 5_000;
+  return 15_000;
+}
 const timestamp = (v: Date | null) => v ? date.format(v) : "Sem registro";
 const value = (v: number | null) => v === null ? "—" : number.format(v);
 const calendar = (v: string | null) => v ? `${v.slice(6)}/${v.slice(4, 6)}/${v.slice(0, 4)}` : null;
@@ -79,7 +87,9 @@ function RunDetails({ run, checkedAt }: { run: Run; checkedAt: Date }) {
   </div>;
 }
 
-export function CollectionCoverageView({ data, refreshing, onRefresh }: { data: CollectionCoverage; refreshing?: boolean; onRefresh: () => void }) {
+export function CollectionCoverageView({ data, refreshing, disconnected, onRefresh }: {
+  data: CollectionCoverage; refreshing?: boolean; disconnected?: boolean; onRefresh: () => void;
+}) {
   const [source, setSource] = useState("all");
   const [page, setPage] = useState(0);
   const history = data.runs.filter(r => source === "all" || r.source === source);
@@ -95,9 +105,13 @@ export function CollectionCoverageView({ data, refreshing, onRefresh }: { data: 
     <div className={`${layout} flex flex-wrap items-center justify-between gap-3`}>
       <div><p className="font-semibold text-[#102B4E]">Da consulta à importação</p>
         <p className="mt-1 text-sm text-slate-600">Execução concluída não significa cobertura completa. Esta aba é de acompanhamento e não dispara coletas.</p>
-        <p className="mt-1 text-xs text-slate-600">Dados lidos às {timestamp(data.checkedAt)} · horário de Brasília</p>
+        <p className="mt-1 text-xs text-slate-600">Última leitura: {checkedTime.format(data.checkedAt)} · horário de Brasília</p>
       </div>
-      <button type="button" onClick={onRefresh} disabled={refreshing} className="inline-flex min-h-10 items-center gap-2 rounded-md border px-3 text-sm font-semibold text-cyan-900 disabled:opacity-50"><RefreshCw size={16}/>{refreshing ? "Atualizando…" : "Atualizar dados"}</button>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${disconnected ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-900"}`}>{disconnected ? "Dados da última leitura" : "Atualização automática"}</span>
+        <button type="button" onClick={onRefresh} disabled={refreshing} className="inline-flex min-h-10 items-center gap-2 rounded-md border px-3 text-sm font-semibold text-cyan-900 disabled:opacity-50"><RefreshCw size={16}/>{refreshing ? "Atualizando…" : "Atualizar dados"}</button>
+      </div>
+      {disconnected && <p role="status" className="w-full text-sm text-amber-900">Não foi possível atualizar agora. Os últimos dados confirmados continuam visíveis, e o painel tenta novamente automaticamente.</p>}
     </div>
     <section aria-labelledby="coverage-sources" className={layout}>
       <h2 id="coverage-sources" className="font-bold text-[#102B4E]">1. Fontes e rodadas automáticas</h2>
@@ -129,9 +143,9 @@ export function CollectionCoverageView({ data, refreshing, onRefresh }: { data: 
       <p className="my-2 text-sm text-slate-600">Próximas páginas salvas pelo coletor de propostas abertas, por modalidade. O processo atual não registra uma fila por UF. Ausência de ponto salvo não comprova cobertura completa.</p>
       {replay && <aside aria-label="Retomada do lote de dispensas" className="my-3 space-y-1 rounded-lg border border-cyan-200 bg-cyan-50 p-3 text-sm text-slate-800">
         <p className="font-bold text-cyan-950">Retomada de publicações · Dispensa · rodada das 09h de 10/12</p>
-        <p>Janela de {calendar(replay.from)} a {calendar(replay.to)}. {replay.status === "complete" ? "Última página confirmada." : replay.status === "stopped" ? "Retomada interrompida; lote ainda incompleto." : replay.status === "retry" ? "Aguardando nova tentativa." : "Retomada em fila."}</p>
-        {replay.status !== "complete" && <p>Próxima página: {replay.page} de {replay.total} · até {replay.pageSize} registros por página.</p>}
-        {replay.status === "retry" && <p>Nova tentativa a partir de {timestamp(new Date(replay.availableAt))} (Brasília).</p>}
+        <p>Janela de {calendar(replay.from)} a {calendar(replay.to)}. {replay.status === "complete" ? "Última página confirmada." : replay.status === "stopped" ? "Retomada interrompida; lote ainda incompleto." : replay.processing ? "Retomada em execução." : replay.status === "retry" ? "Aguardando nova tentativa." : "Retomada em fila."}</p>
+        {replay.status !== "complete" && <p>{replay.processing ? "Página em processamento:" : "Próxima página:"} {replay.page} de {replay.total} · até {replay.pageSize} registros por página.</p>}
+        {replay.status === "retry" && !replay.processing && <p>Nova tentativa a partir de {timestamp(new Date(replay.availableAt))} (Brasília).</p>}
         {replay.reason && <p>{replay.reason === "page_unconfirmed" ? "A última página não foi confirmada pela fonte." : replay.reason === "expired" ? "Prazo de retomada encerrado." : replay.reason === "too_many_attempts" ? "Limite de tentativas atingido." : errorLabel(replay.reason)}</p>}
         <p>{number.format(replay.fetched)} recebidos · {number.format(replay.inserted)} novos · {number.format(replay.updated)} atualizados pela retomada.</p>
       </aside>}
@@ -159,11 +173,24 @@ export function CollectionCoverageView({ data, refreshing, onRefresh }: { data: 
 }
 
 export function CollectionCoveragePage() {
-  const query = trpc.admin.collectionCoverage.useQuery(undefined, { staleTime: 30_000, retry: false, refetchOnWindowFocus: false });
+  const query = trpc.admin.collectionCoverage.useQuery(undefined, {
+    staleTime: 2_000, retry: false,
+    refetchInterval: current => {
+      const code = current.state.error?.data?.code;
+      if (code === "UNAUTHORIZED" || code === "FORBIDDEN") return false;
+      return collectionPollInterval(current.state.data, current.state.status === "error");
+    },
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
+  });
+  const code = query.error?.data?.code;
+  if (code === "UNAUTHORIZED" || code === "FORBIDDEN") return <p className={layout} role="alert">Não foi possível confirmar a permissão para ver a cobertura. Entre novamente no Admin.</p>;
   if (query.isLoading) return <p className={layout} role="status">Carregando cobertura das coletas…</p>;
-  if (query.isError || !query.data) return <div className={layout} role="alert">
+  if (!query.data) return <div className={layout} role="alert">
     <p className="text-sm text-rose-800">Não foi possível consultar a cobertura agora. Isso não indica falha da coleta.</p>
     <button className="mt-3 min-h-10 rounded-md border px-3 text-sm" type="button" onClick={() => void query.refetch()}>Tentar novamente</button>
   </div>;
-  return <CollectionCoverageView data={query.data} refreshing={query.isFetching} onRefresh={() => void query.refetch()}/>;
+  return <CollectionCoverageView data={query.data} refreshing={query.isFetching}
+    disconnected={query.isRefetchError || query.fetchStatus === "paused"} onRefresh={() => void query.refetch({ cancelRefetch: false })}/>;
 }
