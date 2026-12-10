@@ -34,10 +34,11 @@ export function formatOrbeAiSearchReply(query: string, total: number, items: Sea
     return [
       `${index + 1}. **${organization}${location ? " · " + location : ""}**`,
       "",
-      `${indent}${plain(item.title)}`,
+      `${indent}**Objeto:** ${plain(item.title) || "Não informado no catálogo."}`,
+      `\n${indent}**Aderência:** Compatível com o termo pesquisado.`,
       details.length ? `\n${indent}${details.join(" · ")}` : "",
       link ? "\n" + link : "",
     ].filter((line, i) => line || i === 1).join("\n");
   });
-  return [intro, blocks.join("\n\n"), "Resultados da base sincronizada. Confirme o prazo e os itens na fonte oficial."].join("\n\n");
+  return [intro, blocks.join("\n\n"), "A aderência indica correspondência com a busca, não uma pontuação do perfil. Confirme o prazo e os itens na fonte oficial."].join("\n\n");
 }

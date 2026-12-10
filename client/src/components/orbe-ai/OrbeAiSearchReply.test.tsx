@@ -21,12 +21,25 @@ describe("search links generated directly from the Orbe catalog", () => {
     const html = render(message);
     const list = html.match(/<ol>([\s\S]*?)<\/ol>/)?.[1] ?? "";
     expect(list.match(/<li>/g)).toHaveLength(12);
+    expect(list.match(/<strong>Objeto:<\/strong>/g)).toHaveLength(12);
+    expect(list.match(/<strong>Aderência:<\/strong> Compatível com o termo pesquisado\./g)).toHaveLength(12);
     expect(list.match(/>Ver no OrbeEdital<\/a>/g)).toHaveLength(12);
     expect(list.match(/<li>([\s\S]*?)<\/li>/g)?.[6]).toContain(`href="https://orbeedital.vercel.app/app/opportunities/${barra}"`);
     expect(html).toContain("42 oportunidades encontradas");
     expect(html).toContain("Mostrando 12");
     expect(html).toContain("2.140.773,12");
     expect(html).toContain("17/12/2026");
+    expect(html).toContain("não uma pontuação do perfil");
+    expect(html).not.toMatch(/\d+%/);
+  });
+
+  it("keeps zero results and missing objects truthful", () => {
+    const empty = render(formatOrbeAiSearchReply("suprimentos escolares", 0, []));
+    expect(empty).not.toContain("Aderência");
+    expect(empty).not.toContain("Objeto:");
+    const missing = render(formatOrbeAiSearchReply("suprimentos escolares", 1, [{ id: barra, title: " " }]));
+    expect(missing).toContain("<strong>Objeto:</strong> Não informado no catálogo.");
+    expect(missing).toContain("<strong>Aderência:</strong> Compatível com o termo pesquisado.");
   });
 
   it("keeps old truncated opportunity URLs from becoming bad links", () => {
