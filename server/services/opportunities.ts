@@ -1,6 +1,6 @@
 import { opportunityTextMatch, parseOpportunityText } from "./opportunitySearch";
 import { TRACKED_DETAIL_FRESH_DAYS } from "./trackedPncp";
-import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, lte, or, sql, sum } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, gt, ilike, inArray, isNotNull, isNull, lt, lte, or, sql, sum } from "drizzle-orm";
 import {
   companyMembers,
   companyProfiles,
@@ -179,6 +179,63 @@ export async function searchOpportunities(filters: OpportunityFilters, userId: s
       return { ...presentOpportunity(row.opportunity), sourceName: row.sourceName, sourceCode: row.sourceCode, isFavorite: favoriteIds.has(row.opportunity.id) };
     }),
   };
+}
+
+export const SAVED_SEARCH_STATEMENT_TIMEOUT_MS = 16_000;
+export type SavedOpportunityCursor = { id: string; publishedAt: string | null; snapshot: string };
+
+export async function searchSavedOpportunityPage(
+  filters: OpportunityFilters, userId: string, cursor?: SavedOpportunityCursor, smallerBatch = false,
+) {
+  const snapshot = cursor?.snapshot ?? new Date().toISOString();
+  const cursorDate = cursor?.publishedAt ? sql`${cursor.publishedAt}::timestamptz` : null;
+  const afterCursor = !cursor ? undefined : cursorDate
+    ? or(isNull(opportunities.publicationDate), lt(opportunities.publicationDate, cursorDate),
+      and(eq(opportunities.publicationDate, cursorDate), gt(opportunities.id, cursor.id)))
+    : and(isNull(opportunities.publicationDate), gt(opportunities.id, cursor.id));
+  const ordering = [sql`${opportunities.publicationDate} desc nulls last`, asc(opportunities.id)] as const;
+  const batchSize = smallerBatch ? 100 : 400;
+  return getDb().transaction(async tx => {
+    await tx.execute(sql`select set_config('statement_timeout', ${String(SAVED_SEARCH_STATEMENT_TIMEOUT_MS)}, true)`);
+    await tx.execute(sql`select set_config('lock_timeout', '1500', true)`);
+    const candidates = await tx.select({ id: opportunities.id, publishedAt: sql<string | null>`to_char(${opportunities.publicationDate} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')` })
+      .from(opportunities).innerJoin(connectors, eq(opportunities.connectorId, connectors.id)).where(and(
+        buildFilters({ ...filters, onlyOpen: true, query: undefined }),
+        lteDateForSavedSearch(snapshot), afterCursor,
+      )).orderBy(...ordering).limit(batchSize + 1);
+    const batch = candidates.slice(0, batchSize);
+    if (!batch.length) return { scanned: 0, items: [], nextCursor: null as SavedOpportunityCursor | null };
+    const found = await tx.select({ opportunity: opportunities, sourceName: connectors.name, sourceCode: connectors.code })
+      .from(opportunities).innerJoin(connectors, eq(opportunities.connectorId, connectors.id)).where(and(
+        inArray(opportunities.id, batch.map(r => r.id)), buildFilters({ ...filters, onlyOpen: true }),
+      )).orderBy(...ordering).limit(OPPORTUNITIES_PAGE_SIZE + 1);
+    const rows = found.slice(0, OPPORTUNITIES_PAGE_SIZE);
+    const ids = rows.map(r => r.opportunity.id);
+    const favoriteRows = ids.length ? await tx.select({ id: favorites.opportunityId }).from(favorites)
+      .where(and(eq(favorites.userId, userId), inArray(favorites.opportunityId, ids))) : [];
+    const favoriteIds = new Set(favoriteRows.map(r => r.id));
+    const moreMatchesInBatch = found.length > rows.length;
+    const lastScanned = moreMatchesInBatch ? batch.find(r => r.id === rows.at(-1)?.opportunity.id)! : batch.at(-1)!;
+    const nextCursor: SavedOpportunityCursor | null = moreMatchesInBatch || candidates.length > batch.length
+      ? { id: lastScanned.id, publishedAt: lastScanned.publishedAt, snapshot } : null;
+    return { nextCursor, scanned: moreMatchesInBatch ? batch.indexOf(lastScanned) + 1 : batch.length,
+      items: rows.map(r => ({ ...presentOpportunity(r.opportunity), sourceName: r.sourceName,
+        sourceCode: r.sourceCode, isFavorite: favoriteIds.has(r.opportunity.id) })),
+    };
+  }, { accessMode: "read only", isolationLevel: "repeatable read" });
+}
+
+function lteDateForSavedSearch(snapshot: string) {
+  return sql`${opportunities.createdAt} <= ${new Date(snapshot).toISOString()}::timestamptz`;
+}
+
+export function isSavedSearchDatabaseTimeout(error: unknown): boolean {
+  for (let e = error, depth = 0; e && typeof e === "object" && depth < 3; depth++) {
+    const { code, cause } = e as { code?: unknown; cause?: unknown };
+    if (code === "57014" || code === "55P03") return true;
+    e = cause;
+  }
+  return false;
 }
 
 /** Fast, partial first page while the full item search is in progress. */

@@ -19,13 +19,27 @@ function readCsrfCookie(): string | undefined {
 const csrf = createCsrfFetch((input, init) => globalThis.fetch(input, init), readCsrfCookie);
 
 const linkOptions = { url: "/api/trpc", transformer: superjson, fetch: csrf.fetch };
+// Do not leave the saved-search screen waiting on an interrupted transport.
+const savedSearchLink = httpLink({
+  ...linkOptions,
+  fetch: (input, init) => {
+    if (typeof AbortSignal.timeout !== "function" || typeof AbortSignal.any !== "function") return csrf.fetch(input, init);
+    const timeout = AbortSignal.timeout(25_000);
+    const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+    return csrf.fetch(input, { ...init, signal });
+  },
+});
 const trpcClient = trpc.createClient({
   links: [
     // A batched response waits for its slowest query. Keep the dashboard and quick preview independent.
     splitLink({
-      condition: op => ["opportunities.noticePreview", "dashboard.indicators", "dashboard.recommendations"].includes(op.path),
-      true: httpLink(linkOptions),
-      false: httpBatchLink(linkOptions),
+      condition: op => op.path === "opportunities.searchSaved",
+      true: savedSearchLink,
+      false: splitLink({
+        condition: op => ["opportunities.noticePreview", "dashboard.indicators", "dashboard.recommendations"].includes(op.path),
+        true: httpLink(linkOptions),
+        false: httpBatchLink(linkOptions),
+      }),
     }),
   ],
 });

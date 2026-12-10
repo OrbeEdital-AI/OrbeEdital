@@ -58,6 +58,8 @@ import {
   listSavedSearches,
   saveSearch,
   searchOpportunities,
+  searchSavedOpportunityPage,
+  isSavedSearchDatabaseTimeout,
   searchOpportunityNoticePreview,
   toggleFavorite,
   ensureBuiltInConnectors,
@@ -240,6 +242,19 @@ export const appRouter = router({
   }),
   opportunities: router({
     search: protectedProcedure.input(opportunitySearchSchema).query(({ input, ctx }) => searchOpportunities(input, ctx.user.id)),
+    searchSaved: protectedProcedure.input(opportunitySearchSchema.safeExtend({
+      cursor: z.object({ id: z.string().uuid(), publishedAt: z.string().datetime().nullable(), snapshot: z.string().datetime() }).optional(),
+      smallerBatch: z.boolean().optional(),
+    })).query(async ({ input, ctx }) => {
+      try {
+        return await searchSavedOpportunityPage(input, ctx.user.id, input.cursor, input.smallerBatch);
+      } catch (cause) {
+        if (isSavedSearchDatabaseTimeout(cause)) {
+          throw new TRPCError({ code: "TIMEOUT", message: "A busca completa excedeu o tempo de espera. Tente novamente.", cause });
+        }
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível concluir a pesquisa agora. Tente novamente.", cause });
+      }
+    }),
     noticePreview: protectedProcedure.input(opportunitySearchSchema).query(({ input, ctx }) => searchOpportunityNoticePreview(input, ctx.user.id)),
     recordSearch: protectedProcedure.mutation(async ({ ctx }) => {
       if (ctx.user.role === "user") {

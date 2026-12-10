@@ -1,3 +1,4 @@
+import type { SavedOpportunityCursor } from "../../../../server/services/opportunities";
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -15,22 +16,34 @@ export function SavedSearches() {
   type Selection = { id: string; name: string; filters: ReturnType<typeof savedFilters> };
   const [active, setActive] = useState<Selection | null>(null);
   const [opening, setOpening] = useState<Selection | null>(null);
-  const [page, setPage] = useState(1);
+  type Scan = { items: AnyOpportunity[]; cursor: SavedOpportunityCursor | null; scanned: number; done: boolean; paused: boolean; target: number; small: boolean };
+  const emptyScan = (): Scan => ({ items: [], cursor: null, scanned: 0, done: false, paused: false, target: 25, small: false });
+  const [scan, setScan] = useState<Scan>(emptyScan);
   const resultsRegion = useRef<HTMLElement>(null);
   const record = trpc.opportunities.recordSearch.useMutation();
   const input = {
     query: active?.filters.query || undefined,
     states: active?.filters.state ? [active.filters.state] : undefined,
     source: active?.filters.source,
-    onlyOpen: true, page, pageSize: 25,
+    onlyOpen: true, page: 1, pageSize: 25,
   };
-  const results = trpc.opportunities.search.useQuery(input, {
-    enabled: !!active && !opening, staleTime: 20_000, refetchOnWindowFocus: false, retry: false,
+  const canRead = Boolean(active && !opening && !scan.done && !scan.paused);
+  const results = trpc.opportunities.searchSaved.useQuery({ ...input, cursor: scan.cursor ?? undefined, smallerBatch: scan.small || undefined }, {
+    enabled: canRead, staleTime: 20_000, refetchOnWindowFocus: false, retry: false, trpc: { abortOnUnmount: true },
   });
-  const preview = trpc.opportunities.noticePreview.useQuery(input, {
-    enabled: !!active?.filters.query && !opening && page === 1 && !results.data && (results.isFetching || results.isError),
-    staleTime: 20_000, refetchOnWindowFocus: false, retry: false,
-  });
+  useEffect(() => {
+    const slice = results.data;
+    if (!canRead || !slice || !results.isSuccess || results.isFetching) return;
+    setScan(old => {
+      if (old.done || old.paused) return old;
+      // Never reuse the same cursor after a completed batch.
+      if (old.cursor && slice.nextCursor && old.cursor.id === slice.nextCursor.id) return { ...old, paused: true };
+      const seen = new Set(old.items.map(item => item.id));
+      const items = [...old.items, ...slice.items.filter(item => !seen.has(item.id)) as AnyOpportunity[]];
+      return { ...old, items, cursor: slice.nextCursor, scanned: old.scanned + slice.scanned,
+        done: !slice.nextCursor, paused: !!slice.nextCursor && items.length >= old.target };
+    });
+  }, [canRead, results.data, results.isSuccess, results.isFetching]);
   const query = trpc.savedSearches.list.useQuery();
   const utils = trpc.useUtils();
   const remove = trpc.savedSearches.delete.useMutation({
@@ -41,24 +54,25 @@ export function SavedSearches() {
     onError: e => toast.error(e.message),
   });
   const selected = opening ?? active;
-  const previewItems = page === 1 && !results.data ? preview.data ?? [] : [];
-  const partial = previewItems.length > 0;
-  const visibleItems = results.data?.items ?? previewItems;
-  const fetching = Boolean(opening || (!results.data && results.isFetching));
+  const visibleItems = scan.items;
+  const fetching = Boolean(opening || (canRead && !results.isError));
+  const timedOut = results.error?.data?.code === "TIMEOUT" || results.error?.cause?.name === "TimeoutError";
+  const searchError = timedOut ? "Este lote demorou além do esperado. A busca pode continuar do mesmo ponto." : results.error?.message;
+  const retry = () => {
+    if (timedOut && !scan.small) setScan(old => ({ ...old, small: true }));
+    else void results.refetch();
+  };
+  const resultCount = scan.items.length;
   const open = async (selection: Selection) => {
-    if (opening || record.isPending) return;
-    if (active?.id === selection.id && page === 1 && results.isFetching) return;
+    if (opening || record.isPending || (active?.id === selection.id && canRead && !results.isError)) return;
     setOpening(selection);
     if (window.matchMedia("(max-width: 1023px)").matches) {
       resultsRegion.current?.scrollIntoView({ block: "start", behavior: "instant" });
     }
     try {
       await record.mutateAsync();
-      setPage(1);
+      setScan(emptyScan());
       setActive(selection);
-      if (active && JSON.stringify(active.filters) === JSON.stringify(selection.filters) && page === 1 && results.dataUpdatedAt + 20_000 <= Date.now()) {
-        void results.refetch({ cancelRefetch: false });
-      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível abrir a pesquisa.");
     } finally {
@@ -109,25 +123,27 @@ export function SavedSearches() {
               <span className="rounded-full bg-cyan-50 px-2.5 py-1 font-semibold text-cyan-900">Somente abertas</span>
               <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700">{selected.filters.state || "Todos os estados"}</span>
               <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700">{selected.filters.source === "pncp" ? "PNCP" : selected.filters.source === "compras.gov.br" ? "Compras.gov.br" : "Todas as fontes"}</span>
-              {!opening && results.data && <span className="rounded-full bg-slate-100 px-2.5 py-1 font-semibold text-slate-800">{results.data.total.toLocaleString("pt-BR")} {results.data.total === 1 ? "resultado" : "resultados"}</span>}
+              {!opening && (scan.done || resultCount > 0) && <span className="rounded-full bg-slate-100 px-2.5 py-1 font-semibold text-slate-800">{resultCount.toLocaleString("pt-BR")} {resultCount === 1 ? "resultado" : "resultados"}{scan.done ? "" : " até aqui"}</span>}
             </div>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">A busca aceita variações dos termos. Use <strong>material OR construção</strong> para encontrar um termo ou outro e <strong>“material de construção”</strong> entre aspas para a frase exata.</p>
           </div>
           {opening || (!visibleItems.length && fetching) ? <div role="status" className="mt-3 rounded-lg bg-slate-50 px-3 py-4 text-sm text-slate-700">
             <div className="flex items-center gap-2"><LoaderCircle size={16} aria-hidden="true" className="animate-spin text-cyan-800"/>
-            {opening ? "Abrindo pesquisa…" : preview.isSuccess && !partial ? "Ainda verificando os itens dos editais…" : "Buscando no objeto e nos itens dos editais…"}
+            {opening ? "Abrindo pesquisa…" : scan.scanned > 0 ? `${scan.scanned.toLocaleString("pt-BR")} editais verificados. Buscando nos próximos…` : "Buscando no objeto e nos itens dos editais…"}
             </div>
           </div> : <div className="mt-3">
-            {partial && <div role="status" className="mb-3 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-2 text-sm text-cyan-950">
-              {results.isError ? "Prévia pelo texto do edital. A busca completa não terminou." : "Prévia pelo texto do edital. Conferindo também os itens."}
-              {results.isError && <button type="button" className="ml-2 font-semibold underline" onClick={() => void results.refetch()}>Tentar novamente</button>}
-            </div>}
-            {results.data?.total === 0 ? <div className="rounded-lg bg-slate-50 px-4 py-7 text-center">
+            {scan.done && resultCount === 0 ? <div className="rounded-lg bg-slate-50 px-4 py-7 text-center">
               <p className="font-semibold text-[#102B4E]">Nenhuma oportunidade aberta encontrada</p>
               <p className="mt-1 text-sm text-slate-600">A consulta terminou com os filtros acima.</p>
             </div> : <OpportunityList items={visibleItems as AnyOpportunity[]} loading={false}
-              error={partial || results.data ? undefined : results.error?.message} empty="Nenhuma oportunidade aberta encontrada com estes filtros."
-              onRetry={() => void results.refetch()}
-              pagination={results.data ? { page: results.data.page, totalPages: results.data.totalPages, total: results.data.total, onPageChange: setPage } : undefined}/>}
+              error={resultCount ? undefined : searchError} empty="Nenhuma oportunidade aberta encontrada com estes filtros."
+              onRetry={retry}/>}
+            {resultCount > 0 && results.isError && <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="status">
+              {searchError} <button type="button" onClick={retry} className="font-semibold underline">Continuar do mesmo ponto</button>
+            </p>}
+            {fetching && visibleItems.length > 0 && scan.scanned > 0 && <p className="mt-3 text-sm text-slate-600" role="status">{scan.scanned.toLocaleString("pt-BR")} editais verificados. A busca continua.</p>}
+            {scan.paused && !scan.done && <button type="button" className="mt-4 rounded-lg border border-cyan-800 px-4 py-2 text-sm font-semibold text-cyan-900"
+              onClick={() => setScan(old => ({ ...old, target: old.items.length + 25, paused: false }))}>Buscar mais resultados</button>}
           </div>}
         </>}
       </section>
