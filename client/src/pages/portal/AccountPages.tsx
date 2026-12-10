@@ -71,8 +71,8 @@ export function SavedSearches() {
         </p>
       )}
       {active && <div className="mt-6 space-y-4 border-t pt-5">
-        <h2 className="font-bold">Resultados: {active.name}</h2>
-        <p className="text-sm text-slate-600">Termo pesquisado: {active.filters.query || "Todas"} · Estado: {active.filters.state || "Todos"} · Fonte: {active.filters.source || "Todas"} {results.data ? `· ${results.data.total} resultados` : ""}</p>
+        <h2 className="break-words font-bold">{active.filters.query ? `Resultados para “${active.filters.query}”` : "Resultados da pesquisa salva"}</h2>
+        <p className="text-sm text-slate-600">{active.name !== active.filters.query && <>Pesquisa salva: {active.name} · </>}Estado: {active.filters.state || "Todos"} · Fonte: {active.filters.source || "Todas"} {results.data ? `· ${results.data.total} resultados` : ""}</p>
         <OpportunityList items={(results.data?.items ?? []) as AnyOpportunity[]} loading={results.isFetching} error={results.error?.message} empty="Nenhuma oportunidade aberta encontrada com estes filtros." onRetry={() => results.refetch()} pagination={results.data ? { page: results.data.page, totalPages: results.data.totalPages, total: results.data.total, onPageChange: setPage } : undefined} />
       </div>}
     </section>
