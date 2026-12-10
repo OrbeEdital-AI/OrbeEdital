@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { LoaderCircle, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { date, Loading, ErrorState } from "./common";
@@ -11,71 +12,126 @@ function savedFilters(criteria: Record<string, unknown>, name: string) {
 }
 
 export function SavedSearches() {
-  const [active, setActive] = useState<{ name: string; filters: ReturnType<typeof savedFilters> } | null>(null);
+  type Selection = { id: string; name: string; filters: ReturnType<typeof savedFilters> };
+  const [active, setActive] = useState<Selection | null>(null);
+  const [opening, setOpening] = useState<Selection | null>(null);
   const [page, setPage] = useState(1);
+  const resultsRegion = useRef<HTMLElement>(null);
   const record = trpc.opportunities.recordSearch.useMutation();
-  const results = trpc.opportunities.search.useQuery({ query: active?.filters.query || undefined, states: active?.filters.state ? [active.filters.state] : undefined, source: active?.filters.source, onlyOpen: true, page, pageSize: 25 }, { enabled: active !== null, staleTime: 0, refetchOnMount: "always" });
+  const input = {
+    query: active?.filters.query || undefined,
+    states: active?.filters.state ? [active.filters.state] : undefined,
+    source: active?.filters.source,
+    onlyOpen: true, page, pageSize: 25,
+  };
+  const results = trpc.opportunities.search.useQuery(input, {
+    enabled: !!active && !opening, staleTime: 20_000, refetchOnWindowFocus: false, retry: false,
+  });
+  const preview = trpc.opportunities.noticePreview.useQuery(input, {
+    enabled: !!active?.filters.query && !opening && page === 1 && !results.data && (results.isFetching || results.isError),
+    staleTime: 20_000, refetchOnWindowFocus: false, retry: false,
+  });
   const query = trpc.savedSearches.list.useQuery();
   const utils = trpc.useUtils();
   const remove = trpc.savedSearches.delete.useMutation({
-    onSuccess: () => utils.savedSearches.list.invalidate(),
+    onSuccess: async (_, input) => {
+      setActive(current => current?.id === input.id ? null : current);
+      await utils.savedSearches.list.invalidate();
+    },
     onError: e => toast.error(e.message),
   });
+  const selected = opening ?? active;
+  const previewItems = page === 1 && !results.data ? preview.data ?? [] : [];
+  const partial = previewItems.length > 0;
+  const visibleItems = results.data?.items ?? previewItems;
+  const fetching = Boolean(opening || (!results.data && results.isFetching));
+  const open = async (selection: Selection) => {
+    if (opening || record.isPending) return;
+    if (active?.id === selection.id && page === 1 && results.isFetching) return;
+    setOpening(selection);
+    if (window.matchMedia("(max-width: 1023px)").matches) {
+      resultsRegion.current?.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+    try {
+      await record.mutateAsync();
+      setPage(1);
+      setActive(selection);
+      if (active && JSON.stringify(active.filters) === JSON.stringify(selection.filters) && page === 1 && results.dataUpdatedAt + 20_000 <= Date.now()) {
+        void results.refetch({ cancelRefetch: false });
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível abrir a pesquisa.");
+    } finally {
+      setOpening(null);
+    }
+  };
   if (query.isLoading) return <Loading label="Carregando pesquisas salvas…" />;
   if (query.error) return <ErrorState message={query.error.message} />;
   return (
-    <section className="rounded-xl border bg-white p-5">
-      <h2 className="font-semibold">Pesquisas salvas</h2>
-      {query.data?.length ? (
-        <ul className="mt-4 divide-y">
-          {query.data.map(s => (
-            <li
-              className="flex flex-wrap items-center justify-between gap-3 py-3"
-              key={s.id}
-            >
-              <div>
-                <p className="font-medium">{s.name}</p>
-                <p className="text-xs text-slate-500">
-                  Termo pesquisado: {savedFilters((s.criteria ?? {}) as Record<string, unknown>, s.name).query || "Todas"} · Atualizada em {date(s.updatedAt)}
-                </p>
-              </div>
-              <div className="flex gap-3">
-                <button
-                  className="text-sm font-semibold text-cyan-800"
-                  disabled={record.isPending}
-                  onClick={async () => {
-                    const filters = savedFilters((s.criteria ?? {}) as Record<string, unknown>, s.name);
-                    try {
-                      await record.mutateAsync();
-                      setPage(1);
-                      setActive({ name: s.name, filters });
-                      if (active && JSON.stringify(active.filters) === JSON.stringify(filters) && page === 1) void results.refetch();
-                    } catch (error) { toast.error(error instanceof Error ? error.message : "Não foi possível abrir a pesquisa."); }
-                  }}
-                >
-                  Abrir pesquisa
-                </button>
-                <button
-                  className="text-sm text-rose-700"
-                  onClick={() => remove.mutate({ id: s.id })}
-                >
-                  Excluir
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-3 text-sm text-slate-500">
-          Você ainda não salvou pesquisas.
-        </p>
-      )}
-      {active && <div className="mt-6 space-y-4 border-t pt-5">
-        <h2 className="break-words font-bold">{active.filters.query ? `Resultados para “${active.filters.query}”` : "Resultados da pesquisa salva"}</h2>
-        <p className="text-sm text-slate-600">{active.name !== active.filters.query && <>Pesquisa salva: {active.name} · </>}Estado: {active.filters.state || "Todos"} · Fonte: {active.filters.source || "Todas"} {results.data ? `· ${results.data.total} resultados` : ""}</p>
-        <OpportunityList items={(results.data?.items ?? []) as AnyOpportunity[]} loading={results.isFetching} error={results.error?.message} empty="Nenhuma oportunidade aberta encontrada com estes filtros." onRetry={() => results.refetch()} pagination={results.data ? { page: results.data.page, totalPages: results.data.totalPages, total: results.data.total, onPageChange: setPage } : undefined} />
-      </div>}
-    </section>
+    <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(15rem,17rem)_minmax(0,1fr)] xl:gap-5">
+      <aside aria-label="Minhas pesquisas salvas" className="self-start rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <h2 className="font-bold text-[#102B4E]">Minhas pesquisas</h2>
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">{query.data?.length ?? 0}</span>
+        </div>
+        {query.data?.length ? <ul className="mt-3 space-y-1.5 lg:max-h-[65vh] lg:overflow-y-auto">
+          {query.data.map(s => {
+            const filters = savedFilters((s.criteria ?? {}) as Record<string, unknown>, s.name);
+            const current = selected?.id === s.id;
+            return <li key={s.id} className={`flex min-w-0 items-start gap-1 rounded-lg border ${current ? "border-cyan-200 bg-cyan-50" : "border-transparent hover:border-slate-200 hover:bg-slate-50"}`}>
+              <button type="button" aria-current={current ? "true" : undefined} aria-label={`Abrir pesquisa: ${s.name}`}
+                disabled={record.isPending} onClick={() => void open({ id: s.id, name: s.name, filters })}
+                className="min-h-11 min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-800">
+                <span className="block break-words text-sm font-semibold text-[#102B4E]">{s.name}</span>
+                {filters.query !== s.name && <span className="mt-0.5 block break-words text-xs text-slate-600">Termo: {filters.query}</span>}
+                <span className="mt-0.5 block text-xs font-medium text-cyan-800">{opening?.id === s.id ? "Abrindo…" : current ? "Selecionada" : "Abrir pesquisa"}</span>
+              </button>
+              <button type="button" aria-label={`Excluir pesquisa: ${s.name}`} title="Excluir pesquisa" disabled={remove.isPending || record.isPending}
+                onClick={() => { if (window.confirm(`Excluir a pesquisa salva “${s.name}”?`)) remove.mutate({ id: s.id }); }}
+                className="mr-1 mt-1 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-800 focus-visible:outline focus-visible:outline-2">
+                <Trash2 size={16} aria-hidden="true"/>
+              </button>
+            </li>;
+          })}
+        </ul> : <p className="mt-3 px-1 text-sm text-slate-600">Você ainda não salvou pesquisas.</p>}
+      </aside>
+      <section ref={resultsRegion} aria-label="Resultados da pesquisa salva" aria-busy={fetching && !visibleItems.length}
+        className="min-w-0 scroll-mt-24 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+        {!selected ? <div className="flex min-h-40 flex-col items-center justify-center gap-2 text-center">
+          <Search size={23} className="text-cyan-800" aria-hidden="true"/>
+          <h2 className="font-bold text-[#102B4E]">Resultados da pesquisa</h2>
+          <p className="text-sm text-slate-600">{query.data?.length ? "Selecione uma pesquisa salva para consultar as oportunidades abertas." : "Salve uma busca em Oportunidades para consultá-la novamente aqui."}</p>
+        </div> : <>
+          <div className="border-b border-slate-100 pb-3">
+            <h2 className="break-words text-lg font-bold tracking-tight text-[#102B4E]">{selected.filters.query ? `Resultados para “${selected.filters.query}”` : "Resultados da pesquisa salva"}</h2>
+            {selected.name !== selected.filters.query && <p className="mt-1 break-words text-xs text-slate-600">Pesquisa salva: {selected.name}</p>}
+            <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
+              <span className="rounded-full bg-cyan-50 px-2.5 py-1 font-semibold text-cyan-900">Somente abertas</span>
+              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700">{selected.filters.state || "Todos os estados"}</span>
+              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700">{selected.filters.source === "pncp" ? "PNCP" : selected.filters.source === "compras.gov.br" ? "Compras.gov.br" : "Todas as fontes"}</span>
+              {!opening && results.data && <span className="rounded-full bg-slate-100 px-2.5 py-1 font-semibold text-slate-800">{results.data.total.toLocaleString("pt-BR")} {results.data.total === 1 ? "resultado" : "resultados"}</span>}
+            </div>
+          </div>
+          {opening || (!visibleItems.length && fetching) ? <div role="status" className="mt-3 rounded-lg bg-slate-50 px-3 py-4 text-sm text-slate-700">
+            <div className="flex items-center gap-2"><LoaderCircle size={16} aria-hidden="true" className="animate-spin text-cyan-800"/>
+            {opening ? "Abrindo pesquisa…" : preview.isSuccess && !partial ? "Ainda verificando os itens dos editais…" : "Buscando no objeto e nos itens dos editais…"}
+            </div>
+          </div> : <div className="mt-3">
+            {partial && <div role="status" className="mb-3 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-2 text-sm text-cyan-950">
+              {results.isError ? "Prévia pelo texto do edital. A busca completa não terminou." : "Prévia pelo texto do edital. Conferindo também os itens."}
+              {results.isError && <button type="button" className="ml-2 font-semibold underline" onClick={() => void results.refetch()}>Tentar novamente</button>}
+            </div>}
+            {results.data?.total === 0 ? <div className="rounded-lg bg-slate-50 px-4 py-7 text-center">
+              <p className="font-semibold text-[#102B4E]">Nenhuma oportunidade aberta encontrada</p>
+              <p className="mt-1 text-sm text-slate-600">A consulta terminou com os filtros acima.</p>
+            </div> : <OpportunityList items={visibleItems as AnyOpportunity[]} loading={false}
+              error={partial || results.data ? undefined : results.error?.message} empty="Nenhuma oportunidade aberta encontrada com estes filtros."
+              onRetry={() => void results.refetch()}
+              pagination={results.data ? { page: results.data.page, totalPages: results.data.totalPages, total: results.data.total, onPageChange: setPage } : undefined}/>}
+          </div>}
+        </>}
+      </section>
+    </div>
   );
 }
 

@@ -20,6 +20,18 @@ const UNITS: Readonly<Record<string, string>> = {
 };
 const unitNames = Object.keys(UNITS).sort((a, b) => b.length - a.length).join("|");
 const normalized = (text: string) => stripAccents(text.toLowerCase()).trim();
+// For a short Latin qualifier, expanding only the characters changed by
+// translate() is cheaper than normalizing every long item description.
+export function shortAccentVariants(term: string): string[] | null {
+  if (!/^[a-z]{2,3}$/.test(term)) return null;
+  let variants = [""];
+  for (const letter of term) {
+    const equivalents = [letter, ...Array.from(SEARCH_ACCENTED).filter((_, index) => SEARCH_PLAIN[index] === letter)];
+    if (variants.length * equivalents.length > 6) return null;
+    variants = variants.flatMap(prefix => equivalents.map(value => prefix + value));
+  }
+  return variants;
+}
 const escapeLike = (term: string) => term.replace(/[\\%_]/g, "\\$&");
 const numPattern = (term: string) => term.replace(/[.,]/g, "[.,]");
 const numVariants = (term: string) => /[.,]/.test(term) ? [term.replace(",", "."), term.replace(".", ",")] : [term];
@@ -68,6 +80,10 @@ export function opportunityTextMatch(field: SQL, query: OpportunityTextQuery): S
   const like = (t: string) => sql`${value} like ${"%" + escapeLike(t) + "%"}`;
   const probe = (t: string) => {
     // Numeric fragments are unchanged by accent folding.
+    const variants = shortAccentVariants(t);
+    if (variants) {
+      return sql`lower(${field}) like any (array[${sql.join(variants.map(form => sql`${"%" + form + "%"}`), sql`, `)}])`;
+    }
     const cheapValue = /^[0-9.,]+$/.test(t) ? field : value;
     return sql`${cheapValue} like ${"%" + escapeLike(t) + "%"}`;
   };
