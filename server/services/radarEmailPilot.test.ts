@@ -45,14 +45,15 @@ describe("Radar Profissional: piloto",()=>{
    const url=officialLink(control)!;
    expect(officialLink("https://fake.test")).toBeNull();
    expect(url).toBe("https://pncp.gov.br/app/editais/28576080000147/2026/227");
-   const result=messageFor([{control,url,title:"Compra <script>",agency:null,municipality:"Barra do Piraí",state:"RJ",deadline:new Date("2026-12-17T10:00:00Z"),evidence:{itemNumber:"4",term:"amplificador voz",description:"Amplificador de voz portátil"}}],now,true);
+   const result=messageFor([{control,url,title:"Compra <script>",agency:null,municipality:"Barra do Piraí",state:"RJ",deadline:new Date("2026-12-17T10:00:00Z"),evidence:{itemNumber:"4",term:"amplificador voz",description:"Amplificador de voz portátil <script>"}}],now,true);
    expect(result.text).toContain("07:00 (Brasília)");
    expect(result.text).toContain("Item 4: Amplificador de voz portátil");
-   expect(result.html).toContain("Compra &lt;script&gt;");
+   expect(result.html).toContain("Amplificador de voz portátil &lt;script&gt;");
+   expect(result.html).not.toContain("<script>");
    expect(result.html).toContain(url);
    expect(result.subject).toContain("1 oportunidade compatível");
-   expect(result.html).toContain("Prazo para propostas");
-   expect(result.html).toContain("Consultar edital no PNCP");
+   expect(result.html).toContain("Até 17/12/2026");
+   expect(result.html).toContain("Ver edital no PNCP");
    expect(result.html).toContain('name="viewport"');
    expect(result.text).toContain(url);
  });
@@ -62,7 +63,7 @@ describe("Radar Profissional: piloto",()=>{
    const result=messageFor([{...base,control:a,url:officialLink(a)!,title:"Prazo mais longo",deadline:new Date("2026-12-15T12:00:00Z")},
       {...base,control:b,url:officialLink(b)!,title:"Prazo urgente",deadline:new Date("2026-12-10T10:00:00Z")}],now,true);
    expect(result.subject).toContain("2 oportunidades compatíveis");
-   expect(result.text.indexOf("Prazo urgente")).toBeLessThan(result.text.indexOf("Prazo mais longo"));
+   expect(result.text.indexOf("10/12/2026")).toBeLessThan(result.text.indexOf("15/12/2026"));
    expect(result.html.match(/ENCERRA EM ATÉ 24 HORAS/g)).toHaveLength(1);
    expect(roundKey(new Date("2026-12-09T18:00:00Z"))).toBe("2026-12-09T15");
    expect(roundKey(new Date("2026-12-09T18:03:00Z"))).toBe("2026-12-09T15");
@@ -115,4 +116,18 @@ describe("suggestions beyond explicit capabilities", () => {
     expect(content.html).not.toContain("Correspondência com o perfil");
     expect(content.html).toContain(officialLink(control)!);
   });
+});
+
+it("uses a concise item title once and includes a cancellation button and plain-text link", () => {
+  const control="02391654000119-1-000619/2026";
+  const link="https://orbeedital.vercel.app/api/email/radar/cancelar?t=v1.test";
+  const m=messageFor([{control,url:officialLink(control)!,title:"TÍTULO LONGO DO EDITAL QUE NÃO PRECISA DUPLICAR O ITEM",
+    agency:"MUNICÍPIO DE SÃO MIGUEL DO ARAGUAIA",municipality:"São Miguel do Araguaia",state:"GO",
+    deadline:new Date("2026-12-16T12:00:00Z"),evidence:{itemNumber:"2",description:"MICROFONE DE LAPELA SEM FIO",term:"microfone lapela sem fio"},
+    related:{label:"Áudio portátil",basis:"Área do perfil: amplificador de voz"}}],now,true,link);
+  expect(m.html.match(/Microfone de lapela sem fio/g)).toHaveLength(1);
+  expect(m.html).not.toContain("TÍTULO LONGO");
+  expect(m.html).toContain("Cancelar inscrição");
+  expect(m.text).toContain(link);
+  expect(m.html).not.toContain("background:#f2f6fb");
 });

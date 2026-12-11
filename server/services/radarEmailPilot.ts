@@ -6,11 +6,12 @@ import { parsePncpProposalInstant } from "./ingestion";
 import { getPlanUsageSummary } from "./planLimits";
 import { sendTransactionalEmail } from "./email";
 import { isPilotEmail } from "./pilotRecipient";
+import { radarEmailLock, radarEmailOptedOut, radarUnsubscribeUrl } from "./radarEmailPreferences";
 import { normalize, phrase, relatedFamiliesFor, relatedItemEvidence } from "./radarEmailRelated";
 
 const DAY = 86400000;
 const ZONE = "America/Sao_Paulo";
-const ENTITY = "radar_email_pilot";
+const ENTITY = radarEmailLock;
 const RESERVED = "orbe_ai.radar_email.reserved";
 const ROUND_RESERVED = "orbe_ai.radar_email.round_reserved";
 const CONTROL = /^(\d{14})-1-(\d{6,})\/(\d{4})$/;
@@ -58,73 +59,76 @@ const hour = (date:Date) => Number(new Intl.DateTimeFormat("en-GB",{timeZone:ZON
 const dayKey = (date:Date) => new Intl.DateTimeFormat("sv-SE",{timeZone:ZONE,year:"numeric",month:"2-digit",day:"2-digit"}).format(date);
 export const roundKey = (date:Date) => `${dayKey(date)}T${String(hour(date)).padStart(2,"0")}`;
 const deadlineText = (date:Date) => new Intl.DateTimeFormat("pt-BR",{timeZone:ZONE,dateStyle:"short",timeStyle:"short"}).format(date);
-export function messageFor(matches: Match[], now: Date, daily: boolean) {
-  const directCount = matches.filter(match => !match.related).length;
-  const relatedCount = matches.length - directCount;
-  const directLabel = directCount === 1 ? "1 oportunidade compatível" : `${directCount} oportunidades compatíveis`;
-  const relatedLabel = relatedCount === 1 ? "1 sugestão relacionada" : `${relatedCount} sugestões relacionadas`;
-  const countLabel = [directCount ? directLabel : "", relatedCount ? relatedLabel : ""].filter(Boolean).join(" e ");
-  const heading = daily ? "Resumo de oportunidades" : "Propostas encerram nas próximas 24 horas";
-  const subject = daily ? `[Piloto OrbeEdital] Radar Profissional | ${countLabel}` : `[Piloto OrbeEdital] Prazo próximo | ${countLabel}`;
-  const displayDate = new Intl.DateTimeFormat("pt-BR",{timeZone:ZONE,dateStyle:"long"}).format(now);
-  const intro = directCount ? "Selecionamos oportunidades com itens que correspondem ao perfil da sua empresa."
-    : "Selecionamos oportunidades relacionadas ao ramo da sua empresa.";
-  const relatedIntro = "São oportunidades para avaliar. A relação com o ramo não confirma que sua empresa fornece o item ou atende aos requisitos.";
-  const footer = "A correspondência de um item não garante habilitação. Confirme o objeto completo, o prazo e as condições no edital oficial.";
-  const scope = "Esta seleção não representa todos os editais disponíveis. Mensagem do piloto do Radar Profissional.";
-  const cards = [...matches].sort((a,b)=>+a.deadline-+b.deadline).map(match => {
-    const location = [match.municipality,match.state].filter(Boolean).join("/");
-    const buyer = [match.agency,location].filter(Boolean).join(" · ");
-    const itemLabel = match.evidence.itemNumber ? `Item ${match.evidence.itemNumber}` : match.related ? "Item identificado" : "Item correspondente";
-    const reason = match.related ? `${match.related.label}. ${match.related.basis}.` : "";
-    const deadline = `${deadlineText(match.deadline)} (Brasília)`;
-    const urgent = +match.deadline > +now && +match.deadline - +now <= DAY;
-    const url = officialLink(match.control);
-    return { related: Boolean(match.related),
-      text: [urgent ? "ENCERRA EM ATÉ 24 HORAS" : "",match.title,buyer,`Prazo para propostas: ${deadline}`,`${itemLabel}: ${match.evidence.description}`,reason ? `Por que apareceu: ${reason}` : "",url ? `Consultar edital no PNCP: ${url}` : ""].filter(Boolean).join("\n"),
-      html: `<tr><td style="padding:0 0 16px">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #dbe4ef;border-radius:12px">
-          <tr><td style="padding:20px;overflow-wrap:anywhere">
-            ${urgent ? `<p style="color:#8f310c;font-size:12px;font-weight:bold;margin:0 0 8px">ENCERRA EM ATÉ 24 HORAS</p>` : ""}
-            <h2 style="font-size:17px;line-height:1.45;color:#102b4e;margin:0 0 8px">${esc(match.title)}</h2>
-            ${buyer ? `<p style="font-size:14px;color:#42556e;margin:0 0 16px">${esc(buyer)}</p>` : ""}
-            <p style="background:#eef5ff;border-left:3px solid #235fa8;padding:10px 12px;font-size:14px;line-height:1.5;margin:0 0 16px;color:#153b68"><strong>Prazo para propostas</strong><br>${esc(deadline)}</p>
-            <p style="font-size:14px;line-height:1.55;margin:0 0 18px;color:#24364d"><strong>${esc(itemLabel)} · ${reason ? "Evidência no edital" : "Correspondência com o perfil"}</strong><br>${esc(match.evidence.description)}</p>
-            ${reason ? `<p style="font-size:14px;line-height:1.55;margin:0 0 18px;color:#24364d"><strong>Por que apareceu:</strong> ${esc(reason)}</p>` : ""}
-            ${url ? `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="#174e8b" style="border-radius:6px"><a href="${esc(url)}" style="display:inline-block;padding:12px 16px;color:#fff;text-decoration:none;font-weight:bold;font-size:14px;line-height:20px">Consultar edital no PNCP</a></td></tr></table>` : ""}
-          </td></tr>
-        </table></td></tr>`,
+function compactItemName(description: string) {
+  const flat = description.replace(/\s+/g," ").trim();
+  const short = flat.length > 105 ? flat.slice(0,105).replace(/\s+\S*$/,"") + "…" : flat;
+  const cased = short === short.toLocaleUpperCase("pt-BR") ? short.toLocaleLowerCase("pt-BR") : short;
+  return cased.replace(/^./u, ch => ch.toLocaleUpperCase("pt-BR"));
+}
+export function messageFor(matches: Match[], now: Date, daily: boolean, unsubscribeUrl?: string) {
+  const direct = matches.filter(match => !match.related);
+  const related = matches.filter(match => match.related);
+  const directLabel = direct.length === 1 ? "1 oportunidade compatível" : `${direct.length} oportunidades compatíveis`;
+  const relatedLabel = related.length === 1 ? "1 sugestão relacionada" : `${related.length} sugestões relacionadas`;
+  const countLabel = [direct.length ? directLabel : "", related.length ? relatedLabel : ""].filter(Boolean).join(" e ");
+  const heading = daily ? "Radar de oportunidades" : "Prazos nas próximas 24 horas";
+  const subject = `[Piloto OrbeEdital] ${daily ? "Radar Profissional" : "Prazo próximo"} | ${countLabel}`;
+  const displayDate = new Intl.DateTimeFormat("pt-BR",{timeZone:ZONE,dateStyle:"short"}).format(now);
+  const footer = "Confira o objeto, o prazo e os requisitos no edital oficial.";
+  const group = (title: string, list: Match[]) => {
+    if (!list.length) return { text: "", html: "" };
+    const cards = [...list].sort((a,b)=>+a.deadline-+b.deadline).map(m=>{
+      const name = compactItemName(m.evidence.description) || compactItemName(m.title);
+      const location = [m.municipality,m.state].filter(Boolean).join("/") || m.agency || "";
+      const deadline = `Até ${deadlineText(m.deadline)} (Brasília)`;
+      const urgent = +m.deadline > +now && +m.deadline - +now <= DAY;
+      const why = m.related?.basis.replace(/^Área do perfil: /,"Relacionado a ").replace(/^Setores do perfil: /,"Relacionado aos seus setores: ");
+      const itemLabel = m.evidence.itemNumber ? `Item ${m.evidence.itemNumber}` : "";
+      const url = officialLink(m.control);
+      return {
+        text: [urgent ? "ENCERRA EM ATÉ 24 HORAS" : "",[itemLabel,name].filter(Boolean).join(": "),
+          [location, deadline].filter(Boolean).join(" · "),why ? `${why}.` : "", url ? `Ver edital no PNCP: ${url}` : ""].filter(Boolean).join("\n"),
+        html: `<tr><td style="border-bottom:1px solid #dce5ee;padding:13px 0 16px;overflow-wrap:anywhere">
+          ${urgent ? '<p style="font-size:12px;color:#8b3d0e;font-weight:bold;margin:0 0 5px">ENCERRA EM ATÉ 24 HORAS</p>' : ""}
+          <h3 style="font-size:17px;line-height:1.35;margin:0 0 5px;color:#102b4e">${esc(name)}</h3>
+          <p style="font-size:14px;line-height:1.48;margin:0;color:#42556e">${esc([location,itemLabel].filter(Boolean).join(" · "))}<br><strong>${esc(deadline)}</strong></p>
+          ${why ? `<p style="font-size:13px;line-height:1.45;margin:6px 0;color:#42556e">${esc(why)}.</p>` : ""}
+          ${url ? `<p style="margin:9px 0 0"><a href="${esc(url)}" style="font-size:14px;color:#164e86;font-weight:bold">Ver edital no PNCP</a></p>` : ""}
+        </td></tr>`,
+      };
+    });
+    return {
+      text: `${title}\n\n${cards.map(card=>card.text).join("\n\n")}`,
+      html: `<tr><td style="padding:17px 0 0"><h2 style="font-size:15px;margin:0;color:#102b4e">${esc(title)}</h2>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${cards.map(card=>card.html).join("")}</table></td></tr>`,
     };
-  });
-  const hits = cards.filter(card=>!card.related);
-  const suggestions = cards.filter(card=>card.related);
+  };
+  const hits = group("Compatíveis com seu perfil",direct);
+  const suggestions = group("Também pode interessar",related);
+  const unsubscribe = unsubscribeUrl?.startsWith("https://orbeedital.vercel.app/api/email/radar/cancelar?t=") ? unsubscribeUrl : null;
+  const optout = unsubscribe ? `Cancelar inscrição nos e-mails do Radar: ${unsubscribe}` : "";
   return {
     subject,
-    text: [`OrbeEdital | Radar Profissional\n${heading} · ${displayDate}\n${countLabel}`,intro,...hits.map(card=>card.text),
-      ...(suggestions.length ? ["Também pode interessar", relatedIntro, ...suggestions.map(card=>card.text)] : []),footer,scope].join("\n\n"),
+    text: [`OrbeEdital | ${heading} · ${displayDate}\n${countLabel}`,hits.text,suggestions.text,footer,optout].filter(Boolean).join("\n\n"),
     html: `<!doctype html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
-      <body style="margin:0;padding:0;background:#f2f6fb;font-family:Arial,Helvetica,sans-serif;color:#17263a">
-        <div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${esc(countLabel + ". Confira os itens e prazos na fonte oficial.")}</div>
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f6fb"><tr><td align="center" style="padding:16px 10px">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:620px;background:#fff;border:1px solid #dbe4ef;border-radius:14px">
-            <tr><td bgcolor="#102b4e" style="padding:24px;color:#fff;border-radius:13px 13px 0 0;text-align:left">
-              <p style="margin:0 0 10px;color:#b9dcff;font-size:13px;font-weight:bold;letter-spacing:.08em">ORBEEDITAL · RADAR PROFISSIONAL</p>
-              <h1 style="margin:0 0 8px;font-size:23px;line-height:1.25">${esc(heading)}</h1>
-              <p style="margin:0;color:#dcecff;font-size:14px;line-height:1.45">${esc(countLabel)} · ${esc(displayDate)}</p>
-            </td></tr>
-            <tr><td style="padding:20px 16px 0;text-align:left"><p style="font-size:15px;line-height:1.55;margin:0 0 16px">${esc(intro)}</p>
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${hits.map(card=>card.html).join("")}</table>
-            </td></tr>
-            ${suggestions.length ? `<tr><td style="padding:4px 16px 0;text-align:left">
-              <h2 style="margin:0 0 8px;color:#102b4e;font-size:18px">Também pode interessar</h2>
-              <p style="margin:0 0 16px;font-size:14px;color:#42556e;line-height:1.5">${esc(relatedIntro)}</p>
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${suggestions.map(card=>card.html).join("")}</table>
-            </td></tr>` : ""}
-            <tr><td style="border-top:1px solid #dbe4ef;padding:16px;color:#46576c;font-size:13px;line-height:1.55;text-align:left">
-              <p style="margin:0 0 8px">${esc(footer)}</p><p style="margin:0">${esc(scope)}</p>
-            </td></tr>
-          </table>
-        </td></tr></table>
+      <body style="margin:0;background:#fff;color:#17263a;font-family:Arial,Helvetica,sans-serif">
+        <div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${esc(countLabel)}</div>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:540px">
+          <tr><td style="padding:16px">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+              <tr><td bgcolor="#102b4e" style="padding:16px 18px;color:#fff;border-radius:9px;text-align:left">
+                <p style="font-size:11px;font-weight:bold;margin:0 0 5px;color:#c9e1fa">ORBEEDITAL · RADAR PROFISSIONAL</p>
+                <h1 style="font-size:21px;margin:0 0 5px;line-height:1.3">${esc(heading)}</h1>
+                <p style="font-size:13px;margin:0;color:#e1eefb">${esc(countLabel)} · ${esc(displayDate)}</p>
+              </td></tr>
+              ${hits.html}${suggestions.html}
+              <tr><td style="padding:16px 0 0;color:#42556e;font-size:13px;line-height:1.5;text-align:left">
+                <p style="margin:0 0 9px">${esc(footer)}</p>
+                ${unsubscribe ? `<a href="${esc(unsubscribe)}" style="display:inline-block;padding:8px 12px;border:1px solid #b9cbe0;border-radius:6px;color:#164e86;text-decoration:underline;font-weight:bold">Cancelar inscrição</a>` : ""}
+              </td></tr>
+            </table>
+          </td></tr>
+        </table>
       </body></html>`,
     idempotencyKey: `radar-pilot-${dayKey(now)}-${createHash("sha256").update(matches.map(m=>m.control).sort().join("|")).digest("hex")}`,
   };
@@ -211,16 +215,21 @@ export async function runRadarEmailPilot(runs: Array<Record<string,unknown>>, no
   if ((mode!=="dry-run" && mode!=="send") || !userId || !/^[a-f0-9-]{36}$/i.test(userId) || process.env.VERCEL_ENV !== "production") return {status:"disabled"};
   if (!eligibleRound(runs)) return {status:"partial_collection"};
   const round = roundKey(now);
+  if (await radarEmailOptedOut(userId)) return {status:"unsubscribed"};
   // Leave the new email section off until the pilot owner approves the wording.
   const result = await pilotMatches(userId,now,true,process.env.ORBE_RADAR_EMAIL_RELATED_PILOT === "enabled");
   if (!result) return {status:"restricted"};
   const {owner,matches}=result;
   if (mode==="dry-run" || !matches.length) return {status:mode==="dry-run"?"dry_run":"no_matches",matches:matches.length,related:matches.filter(match=>match.related).length};
+  const unsubscribeUrl = radarUnsubscribeUrl(owner.id);
+  if (!unsubscribeUrl) return {status:"preferences_unavailable"};
   const db = getDb();
+  let canceledAtReservation = false;
   // PostgreSQL serializes reservation for this pilot. Reserve before SMTP to avoid
   // duplicate mail if a concurrent cron runs or provider acceptance is ambiguous.
   const selected = await db.transaction(async tx=>{
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${ENTITY}),hashtext(${owner.id}))`);
+    if (await radarEmailOptedOut(owner.id,tx)) { canceledAtReservation = true; return []; }
     const [roundAlreadyClaimed] = await tx.select({id:auditLogs.id}).from(auditLogs).where(and(
       eq(auditLogs.actorUserId,owner.id),eq(auditLogs.action,ROUND_RESERVED),
       eq(auditLogs.entityType,ENTITY),eq(auditLogs.entityId,round))).limit(1);
@@ -228,15 +237,16 @@ export async function runRadarEmailPilot(runs: Array<Record<string,unknown>>, no
     const seen=await tx.select({control:auditLogs.entityId}).from(auditLogs).where(and(
       eq(auditLogs.actorUserId,owner.id),inArray(auditLogs.action,[RESERVED,"orbe_ai.radar_email.test_professional_layout.accepted"]),
       eq(auditLogs.entityType,ENTITY),inArray(auditLogs.entityId,matches.map(m=>m.control))));
-    const batch = selectRadarEmailBatch(matches,new Set(seen.map(r=>r.control)));
+    const batch = selectRadarEmailBatch(matches,new Set(seen.flatMap(r=>r.control ? [r.control] : [])));
     if(batch.length) await tx.insert(auditLogs).values([
       {actorUserId:owner.id,companyId:owner.companyId,action:ROUND_RESERVED,entityType:ENTITY,entityId:round},
       ...batch.map(m=>({actorUserId:owner.id,companyId:owner.companyId,action:RESERVED,entityType:ENTITY,entityId:m.control})),
     ]);
     return batch;
   });
-  if (!selected.length) return {status:"already_reserved"};
-  const message=messageFor(selected,now,true);
+  if (!selected.length) return {status:canceledAtReservation ? "unsubscribed" : "already_reserved"};
+  if (await radarEmailOptedOut(owner.id)) return {status:"unsubscribed"};
+  const message=messageFor(selected,now,true,unsubscribeUrl);
   try {
     await sendTransactionalEmail({to:owner.email,...message});
   } catch {

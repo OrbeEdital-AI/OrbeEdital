@@ -1,5 +1,6 @@
 import { CSRF_REJECTION_HEADER, CSRF_REJECTION_VALUE, csrfRejectionEnvelope } from "@shared/csrf-transport";
 import express from "express";
+import { registerRadarEmailUnsubscribe } from "./services/radarEmailPreferences";
 import { parse as parseCookieHeader } from "cookie";
 import * as cookieModule from "cookie";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
@@ -88,6 +89,7 @@ app.set("trust proxy", 1);
 app.use((_req: any, res: any, next: any) => { res.set("Referrer-Policy", "no-referrer"); next(); });
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ limit: "10mb", extended: true }));
+registerRadarEmailUnsubscribe(app);
 app.get("/api/health", (_req: any, res: any) => res.json({ status: "ok" }));
 app.post("/api/webhooks/mercadopago", async (req: any, res: any) => {
   try {

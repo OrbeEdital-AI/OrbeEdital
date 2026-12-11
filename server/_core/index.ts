@@ -1,6 +1,7 @@
 import { CSRF_REJECTION_HEADER, CSRF_REJECTION_VALUE, csrfRejectionEnvelope } from "@shared/csrf-transport";
 import "dotenv/config";
 import express from "express";
+import { registerRadarEmailUnsubscribe } from "../services/radarEmailPreferences";
 import { parse as parseCookieHeader } from "cookie";
 import { createServer } from "http";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
@@ -89,6 +90,7 @@ async function startServer() {
   });
   app.use(express.json({ limit: "10mb" }));
   app.use(express.urlencoded({ limit: "10mb", extended: true }));
+  registerRadarEmailUnsubscribe(app);
 
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
   app.all("/api/scheduled/sync", async (req, res) => {
