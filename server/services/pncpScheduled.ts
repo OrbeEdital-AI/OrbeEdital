@@ -126,16 +126,17 @@ type RetryLane = "urgent" | "publication" | "coverage";
 type RetryBatch = { lane: RetryLane; options: SyncInput; previousError: string };
 type ScheduledResult = Awaited<ReturnType<typeof collectScheduledPncp>>;
 
+export const isTransientPncpError = (error: string) => /\b(?:network|timeout|http_429|http_5\d{2})\b/i.test(error);
+
 export function buildPncpRetryPlan(round: ScheduledResult) {
   const { publication, openBatches, updatedConfiguration } = round;
-  const isTransient = (error: string) => /\b(?:network|timeout|http_429|http_5\d{2})\b/i.test(error);
   const batches: RetryBatch[] = [];
   const errors: Partial<Record<RetryLane, string>> = {};
   for (const lane of ["urgent", "publication", "coverage"] as const) {
     const batch = lane === "publication" ? publication : openBatches.find(x => x.lane === lane)!;
     if (batch.status !== "failed") continue;
     errors[lane] = batch.error;
-    if (!isTransient(batch.error)) continue;
+    if (!isTransientPncpError(batch.error)) continue;
     if (lane === "publication") {
       batches.push({ lane, previousError: batch.error, options: {
         mode: "publication", daysBack: 2, modalityCodes: [publication.modality],

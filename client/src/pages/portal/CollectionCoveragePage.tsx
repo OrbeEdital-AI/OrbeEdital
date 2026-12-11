@@ -11,6 +11,7 @@ const number = new Intl.NumberFormat("pt-BR");
 export function collectionPollInterval(data: CollectionCoverage | undefined, failed: boolean, now = Date.now()) {
   if (failed) return 15_000;
   const replay = data?.publicationReplay;
+  if (data?.pncpRecovery?.status === "running") return 5_000;
   if (replay?.processing || replay?.status === "queued" || (replay?.status === "retry" && replay.availableAt <= now + 15_000)) return 5_000;
   if (data?.runs.some(run => run.status === "running" && now - run.startedAt.getTime() <= 900_000)) return 5_000;
   return 15_000;
@@ -102,6 +103,7 @@ export function CollectionCoverageView({ data, refreshing, disconnected, onRefre
   const checkpoints = data.cursors.filter(c => !c.expired);
   const expired = data.cursors.length - checkpoints.length;
   const replay = data.publicationReplay;
+  const recovery = data.pncpRecovery;
   const replayTerminal = replay?.status === "complete" || replay?.status === "stopped";
   const statusLabel = replay?.status === "complete" ? "Concluída"
     : replay?.status === "stopped" ? "Interrompida"
@@ -116,6 +118,21 @@ export function CollectionCoverageView({ data, refreshing, disconnected, onRefre
       </div>
       {disconnected && <p role="status" className="w-full text-sm text-amber-900">Não foi possível atualizar agora. O painel mantém os últimos dados e tenta novamente sozinho.</p>}
     </div>
+
+    <section aria-labelledby="pncp-failure-recovery" className={layout}>
+      <h2 id="pncp-failure-recovery" className="text-base font-bold text-[#102B4E]">Retomada automática de falhas do PNCP</h2>
+      <p className="mt-1 text-sm text-slate-600">Repete apenas os lotes que falharam na rodada de 6 horas. Páginas ainda não consultadas de lotes bem-sucedidos seguem a coleta regular.</p>
+      {recovery ? <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-800">
+        <p className="font-semibold">{recovery.status === "recovered" ? "Lotes com falha recuperados"
+          : recovery.status === "running" ? "Nova tentativa em andamento"
+          : recovery.status === "unresolved" ? "Ainda há lote com falha"
+          : "Aguardando nova tentativa"}</p>
+        <p>Aberta em {timestamp(new Date(recovery.queuedAt))} · {recovery.attempts} {recovery.attempts === 1 ? "tentativa" : "tentativas"} · {recovery.remaining} {recovery.remaining === 1 ? "lote pendente" : "lotes pendentes"}.</p>
+        {recovery.nextAttemptAt !== null && recovery.status === "waiting" &&
+          <p>Nova tentativa a partir de {timestamp(new Date(recovery.nextAttemptAt))} (Brasília).</p>}
+        {recovery.status === "unresolved" && <p>A retomada automática não confirmou todos os lotes. Confira o histórico abaixo.</p>}
+      </div> : <p className="mt-2 text-sm text-slate-600">Sem retomada registrada.</p>}
+    </section>
 
     {replay && <aside aria-label="Retomada do lote de dispensas" className="rounded-xl border border-cyan-200 bg-cyan-50 p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-2">

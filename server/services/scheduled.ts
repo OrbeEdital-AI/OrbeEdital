@@ -11,7 +11,7 @@ import { auditLogs, connectors } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { syncConnector } from "./ingestion";
 import { buildPncpRetryPlan, collectScheduledPncp, type PncpRetryPlan } from "./pncpScheduled";
-import { authenticatedPncpRetry, claimPncpRetry, queuePncpRetry } from "./pncpRetryDispatch";
+import { authenticatedPncpRetry, claimPncpRetry, dispatchPncpRetry, stagePncpRetry } from "./pncpRetryDispatch";
 import { refreshTrackedPncp } from "./trackedPncp";
 import { runTrackedEmailPilot, trackedEmailConfig, TRACKED_EMAIL_ENTITY } from "./trackedEmailPilot";
 import { runRadarEmailPilot } from "./radarEmailPilot";
@@ -212,6 +212,14 @@ export async function handleScheduledSync(req: Request) {
         }).catch(() => undefined);
       }
     }
+    // Persist before the optional jobs consume the round's execution budget.
+    const retryPlan = pncpRetries[0];
+    const retryToken = retryPlan?.batches.length ? await stagePncpRetry(retryPlan).catch(() => null) : null;
+    if (retryPlan?.batches.length && !retryToken) {
+      await getDb().insert(auditLogs).values({
+        action: "source.schedule.pncp.retry_enqueue_failed", entityType: "connector", entityId: "pncp",
+      }).catch(() => undefined);
+    }
     // Preserve the primary sources: AMM-MT is after their audit records, and
     // uses only spare time while the independent indexing runs.
     const spareRadarMs = Math.min(42_000, Math.floor(165_000-(performance.now()-mainStarted)));
@@ -232,12 +240,7 @@ export async function handleScheduledSync(req: Request) {
     const notificationSummary = await dispatchDeadlineNotifications().catch(() => ({
       scannedEvents: 0, createdReminders: 0, createdSummaries: 0, failed: true,
     }));
-    const retryPlan = pncpRetries[0];
-    if (retryPlan?.batches.length) {
-      await queuePncpRetry(retryPlan).catch(async () => {
-        await getDb().insert(auditLogs).values({ action: "source.schedule.pncp.retry_enqueue_failed", entityType: "connector", entityId: "pncp" }).catch(() => undefined);
-      });
-    }
+    if (retryToken) await dispatchPncpRetry(retryToken);
     if (["send","dry-run"].includes(process.env.ORBE_RADAR_EMAIL_PILOT_MODE ?? "")) {
       const timeAvailable = performance.now()-mainStarted < 120_000;
       const roundAt = new Date().toISOString();

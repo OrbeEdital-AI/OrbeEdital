@@ -4,7 +4,7 @@ import type { Request } from "express";
 import { auditLogs, connectors } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { syncConnector } from "./ingestion";
-import { runPncpRetryPlan, type PncpRetryPlan } from "./pncpScheduled";
+import { isTransientPncpError, runPncpRetryPlan, type PncpRetryPlan } from "./pncpScheduled";
 
 const retryUrl = "https://orbeedital.vercel.app/api/scheduled/sync?task=pncp-retry";
 const pending = "pncpFastRetry";
@@ -44,63 +44,103 @@ export async function deliverPncpRetry(
   }
 }
 
-export async function queuePncpRetry(plan: PncpRetryPlan) {
-  const key = secret();
-  if (!production() || !key || !plan.batches.length) return false;
+const minute = 60_000;
+const roundMs = 6 * 60 * minute;
+const leaseMs = 3 * minute;
+export const pncpRetryLimit = 5;
+const summaryKey = "pncpRecoverySummary";
+
+type PendingRetry = { token: string; plan: PncpRetryPlan; expiresAt: number; availableAt: number; attempts: number; queuedAt: number };
+
+export function recoveryWindow(now: number) {
+  return (Math.floor(now / roundMs) + 1) * roundMs - 10 * minute;
+}
+
+export function nextPncpRecovery(plan: PncpRetryPlan, errors: PncpRetryPlan["errors"], attempts: number, now: number, expiry: number) {
+  const batches = plan.batches.filter(batch => !!errors[batch.lane] && isTransientPncpError(errors[batch.lane]!));
+  const availableAt = now + (5 * 2 ** Math.max(0, attempts - 1)) * minute;
+  return { plan: { batches, errors }, availableAt,
+    shouldRetry: batches.length > 0 && attempts < pncpRetryLimit && availableAt < expiry };
+}
+
+export async function stagePncpRetry(plan: PncpRetryPlan) {
+  if (!production() || !secret() || !plan.batches.length) return null;
+  const now = Date.now();
   const token = randomUUID();
-  const signature = hmac(token, key);
-  const db = getDb();
-  const rows = await db.update(connectors).set({
-    configuration: sql`coalesce(${connectors.configuration}, '{}'::jsonb) || jsonb_build_object(${pending}::text, ${JSON.stringify({
-      token, plan, expiresAt: Date.now() + 300_000,
-    })}::jsonb)`,
+  const work = { version: 2, token, plan, expiresAt: recoveryWindow(now), availableAt: now, attempts: 0, queuedAt: now };
+  const rows = await getDb().update(connectors).set({
+    configuration: sql`coalesce(${connectors.configuration}, '{}'::jsonb) || jsonb_build_object(${pending}::text, ${JSON.stringify(work)}::jsonb,
+      ${summaryKey}::text, ${JSON.stringify({ status: "queued", availableAt: now, queuedAt: now, expiresAt: work.expiresAt, attempts: 0, remaining: Object.keys(plan.errors).length })}::jsonb)`,
   }).where(and(eq(connectors.code, "pncp"), eq(connectors.enabled, true))).returning({ id: connectors.id });
-  if (rows.length !== 1) return false;
-  // The marker is committed before dispatch. Prefer a short app-to-app request;
-  // pg_net remains a fallback if the receiver cannot acknowledge it.
-  if (!await deliverPncpRetry(token, signature)) {
-    await db.execute(sql`select net.http_post(
-      url := ${retryUrl},
-      headers := ${JSON.stringify({ "Content-Type": "application/json", "x-orbe-pncp-retry": signature })}::jsonb,
-      body := ${JSON.stringify({ token })}::jsonb, timeout_milliseconds := 170000)`);
-  }
-  return true;
+  return rows.length === 1 ? token : null;
+}
+
+export async function dispatchPncpRetry(token: string) {
+  const key = secret();
+  if (!production() || !key) return false;
+  // The independent five-minute dispatch remains available if this fast path fails.
+  return deliverPncpRetry(token, hmac(token, key));
 }
 
 export async function claimPncpRetry(token: string) {
   const started = performance.now();
+  const now = Date.now();
+  if (now >= recoveryWindow(now)) return null; // Protect the upcoming regular round.
   const db = getDb();
+  const leaseId = randomUUID();
   const marker = sql`(${connectors.configuration}->${pending}::text)`;
   const match = and(eq(connectors.code, "pncp"), eq(connectors.enabled, true), sql`(${marker}->>'token') = ${token}`);
-  // Duplicate callbacks cannot acquire the same work, even across isolates.
+  const eligible = sql`${marker}->>'version' = '2' AND (${marker}->>'availableAt')::bigint <= ${now}
+    AND (${marker}->>'expiresAt')::bigint > ${now} AND (${marker}->>'attempts')::int < ${pncpRetryLimit}
+    AND coalesce((${marker}->>'leaseUntil')::bigint, 0) <= ${now}`;
+  // Atomic per-source lease. Claiming counts as an attempt even if the worker is interrupted.
   const [claimed] = await db.update(connectors).set({
-    configuration: sql`jsonb_set(${connectors.configuration}, ARRAY[${pending}::text, 'claimed'], 'true'::jsonb)`,
-  }).where(and(match, sql`${marker}->>'claimed' IS NULL AND (${marker}->>'expiresAt')::bigint > ${Date.now()}`))
-    .returning({ configuration: connectors.configuration });
+    configuration: sql`${connectors.configuration} || jsonb_build_object(
+      ${pending}::text, ${marker} || jsonb_build_object('leaseUntil', ${now + leaseMs}::bigint, 'leaseId', ${leaseId}::text,
+        'attempts', (${marker}->>'attempts')::int + 1),
+      ${summaryKey}::text, coalesce(${connectors.configuration}->${summaryKey}::text, '{}'::jsonb) ||
+        jsonb_build_object('status', 'running', 'attempts', (${marker}->>'attempts')::int + 1,
+          'leaseUntil', ${now + leaseMs}::bigint, 'checkedAt', ${now}::bigint))`,
+  }).where(and(match, eligible)).returning({ configuration: connectors.configuration });
   if (!claimed) return null;
   return async () => {
     const configuration = claimed.configuration as Record<string, unknown>;
-    const plan = (configuration[pending] as { plan: PncpRetryPlan }).plan;
-    const result = await runPncpRetryPlan(plan, configuration, syncConnector, () => 148_000 - (performance.now() - started));
+    const work = configuration[pending] as PendingRetry;
+    const result = await runPncpRetryPlan(work.plan, configuration, syncConnector, () => 148_000 - (performance.now() - started));
     const errors = Object.values(result.errors);
-    // Merge only the scheduler fields so concurrent admin settings are never overwritten.
+    const finished = Date.now();
+    const next = nextPncpRecovery(work.plan, result.errors, work.attempts, finished, work.expiresAt);
+    const status = errors.length ? (errors.length === 3 ? "failed" : "partial") : "completed";
+    const summary = { queuedAt: work.queuedAt, checkedAt: finished, expiresAt: work.expiresAt, attempts: work.attempts,
+      status: next.shouldRetry ? "waiting" : errors.length ? "unresolved" : "recovered",
+      remaining: Object.keys(result.errors).length,
+      ...(next.shouldRetry ? { availableAt: next.availableAt } : {}),
+    };
     const patch = Object.fromEntries(["publicationModalityIndex", "pncpPublicationRetry", "pncpOpenBatches", "pncpScheduledHealth"]
       .map(key => [key, result.configuration[key]]));
-    const status = errors.length ? (errors.length === 3 ? "failed" : "partial") : "completed";
+    const pendingPatch = next.shouldRetry ? { [pending]: {
+      version: 2, token, queuedAt: work.queuedAt, attempts: work.attempts, expiresAt: work.expiresAt,
+      plan: next.plan, availableAt: next.availableAt,
+    } } : {};
     await db.transaction(async tx => {
       const rows = await tx.update(connectors).set({
-        configuration: sql`(${connectors.configuration} - ${pending}::text) || ${JSON.stringify(patch)}::jsonb`,
+        configuration: sql`(${connectors.configuration} - ${pending}::text) || ${JSON.stringify({
+          ...patch, ...pendingPatch, [summaryKey]: summary,
+        })}::jsonb`,
         status: errors.length ? "error" : "active",
         lastError: errors.length ? `PNCP: ${errors.join("; ")}`.slice(0, 240) : null,
         updatedAt: new Date(),
-      }).where(match).returning({ id: connectors.id });
+      }).where(and(match, sql`${marker}->>'leaseId' = ${leaseId} AND (${marker}->>'leaseUntil')::bigint > ${finished}`))
+        .returning({ id: connectors.id });
       if (rows.length === 1) {
         await tx.insert(auditLogs).values({
           action: "source.schedule.pncp.retry", entityType: "connector", entityId: "pncp",
-          details: { status, errors: result.errors, attempts: result.runs.map(run => run.status === "completed"
-            ? { lane: run.lane, status: run.status, runId: run.result.runId, fetched: run.result.fetched,
-                inserted: run.result.inserted, updated: run.result.updated }
-            : { lane: run.lane, status: run.status, error: run.error }) },
+          details: { status, errors: result.errors, attempt: work.attempts,
+            ...(next.shouldRetry ? { nextAttemptAt: new Date(next.availableAt).toISOString() } : {}),
+            attempts: result.runs.map(run => run.status === "completed"
+              ? { lane: run.lane, status: run.status, runId: run.result.runId, fetched: run.result.fetched,
+                  inserted: run.result.inserted, updated: run.result.updated }
+              : { lane: run.lane, status: run.status, error: run.error }) },
         });
       }
     });

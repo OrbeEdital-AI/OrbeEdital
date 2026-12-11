@@ -43,12 +43,33 @@ export function summarizeCoverageCursors(raw: unknown, today: string) {
   }));
 }
 
+export function summarizePncpRecovery(raw: unknown, now: number) {
+  const v = object(raw);
+  const queuedAt = positive(v.queuedAt);
+  const remaining = count(v.remaining);
+  const attempts = count(v.attempts);
+  if (!queuedAt || remaining === null || attempts === null) return null;
+  const status = v.status;
+  if (status !== "queued" && status !== "waiting" && status !== "running" &&
+      status !== "unresolved" && status !== "recovered") return null;
+  const liveLease = status === "running" && (positive(v.leaseUntil) ?? 0) > now;
+  const waiting = status === "queued" || status === "waiting" || status === "running";
+  const expiresAt = positive(v.expiresAt) ?? 0;
+  const retryState = waiting && !liveLease && (expiresAt <= now || attempts >= 5) ? "unresolved"
+    : status === "running" && !liveLease ? "waiting" : status;
+  return {
+    status: retryState, queuedAt, remaining, attempts,
+    nextAttemptAt: retryState === "waiting" || retryState === "queued" ? positive(v.availableAt) : null,
+  };
+}
+
 export async function getCollectionCoverage() {
   const db = getDb();
   const sources = await db.select({
     id: connectors.id, code: connectors.code, enabled: connectors.enabled,
     lastRunAt: connectors.lastRunAt,
     cursors: sql<unknown>`${connectors.configuration} -> 'pncpOpenBatches'`,
+    recovery: sql<unknown>`${connectors.configuration} -> 'pncpRecoverySummary'`,
   }).from(connectors).where(inArray(connectors.code, ["pncp", "compras.gov.br"]));
   const now = new Date();
   const [history, scheduled, publicationReplay] = await Promise.all([Promise.all(sources.map(async source => {
@@ -80,6 +101,7 @@ export async function getCollectionCoverage() {
   })), readPublicationReplay()]);
   return {
     checkedAt: now, publicationReplay,
+    pncpRecovery: summarizePncpRecovery(sources.find(source => source.code === "pncp" && source.enabled)?.recovery, now.getTime()),
     sources: sources.map(({ code, enabled, lastRunAt }, index) => ({ code, enabled, lastRunAt, scheduled: scheduled[index] ?? null })),
     cursors: summarizeCoverageCursors(sources.find(source => source.code === "pncp")?.cursors, now.toISOString().slice(0, 10).replaceAll("-", "")),
     runs: history.flat().sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime()),

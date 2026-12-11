@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { summarizeCoverageCursors, summarizeCoverageRun, type CollectionCoverage } from "../../../../server/services/collectionCoverage";
+import { summarizeCoverageCursors, summarizeCoverageRun, summarizePncpRecovery, type CollectionCoverage } from "../../../../server/services/collectionCoverage";
 import { CollectionCoverageView, collectionPollInterval } from "./CollectionCoveragePage";
 
 const now = new Date("2026-12-10T12:15:00Z");
@@ -8,7 +8,7 @@ const base = { mode: "open", openLane: "urgent", openModalityCode: 6, openDeadli
   effectiveStartPage: 1, lastPage: 1, pagesFetched: 1, reportedTotalPages: 167, pageSize: 50, skipped: 2 };
 const summary = summarizeCoverageRun(base, "completed", 0, null);
 const sample: CollectionCoverage = {
-  checkedAt: now, publicationReplay: null,
+  checkedAt: now, publicationReplay: null, pncpRecovery: null,
   sources: [{ code: "pncp", enabled: true, lastRunAt: now, scheduled: { at: now, action: "source.schedule.completed" } }],
   cursors: summarizeCoverageCursors({ urgent: { cursors: { "6": { page: 2, deadline: "20261214" } } } }, "20261210"),
   runs: [{ ...summary, id: "fixture", source: "pncp", status: "completed", startedAt: now, finishedAt: now, fetched: 50, updated: 13, inserted: 35, errorCount: 0 }],
@@ -67,4 +67,19 @@ describe("Coleta: etapas e avanço comprovado", () => {
       "7": { page: -2, deadline: "20261211" },
     } } }, "20261210")).toEqual([{ lane: "coverage", modality: 6, page: 3, deadline: "20261209", expired: true, recordsPerPage: 25 }]);
   });
+});
+
+it("mostra a retomada de falhas separada da retomada pontual, sem expor a credencial", () => {
+  const at = now.getTime();
+  const raw = { status: "running", queuedAt: at, leaseUntil: at + 180_000, expiresAt: at + 500_000, remaining: 1, attempts: 1, token: "never-exported" };
+  const recovery = summarizePncpRecovery(raw, at);
+  expect(recovery).toEqual({ status: "running", queuedAt: at, remaining: 1, attempts: 1, nextAttemptAt: null });
+  expect(summarizePncpRecovery(raw, at + 190_000)?.status).toBe("waiting");
+  expect(summarizePncpRecovery(raw, at + 501_000)?.status).toBe("unresolved");
+  const inProgress = { ...sample, pncpRecovery: recovery };
+  const html = renderToStaticMarkup(<CollectionCoverageView data={inProgress} onRefresh={() => {}}/>);
+  expect(html).toContain("Retomada automática de falhas do PNCP");
+  expect(html).toContain("Nova tentativa em andamento");
+  expect(html).not.toContain("never-exported");
+  expect(collectionPollInterval(inProgress, false, at)).toBe(5_000);
 });
