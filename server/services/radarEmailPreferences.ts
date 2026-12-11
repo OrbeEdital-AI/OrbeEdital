@@ -52,7 +52,10 @@ function page(res: Response, status: number, heading: string, description: strin
     "Referrer-Policy": "no-referrer",
     "X-Robots-Tag": "noindex, nofollow",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-  }).status(status).type("html").send(`<!doctype html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${heading} | OrbeEdital</title>
+  });
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.statusCode = status;
+  res.end(`<!doctype html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${heading} | OrbeEdital</title>
 <style>body{background:#f5f7fb;color:#17304d;font:16px/1.55 Arial,sans-serif;margin:0;padding:24px}main{background:white;border:1px solid #dee7f0;border-radius:14px;margin:36px auto;padding:clamp(20px,5vw,32px);max-width:460px}h1{font-size:24px;line-height:1.2}button{background:#153b68;color:white;border:0;border-radius:7px;padding:12px 16px;font:600 15px Arial,sans-serif;cursor:pointer}button:focus-visible{outline:3px solid #0e7796;outline-offset:3px}</style></head>
 <body><main><p><strong>OrbeEdital</strong></p><h1>${heading}</h1><p>${description}</p>${form}</main></body></html>`);
 }
