@@ -14,6 +14,7 @@ import { buildPncpRetryPlan, collectScheduledPncp, type PncpRetryPlan } from "./
 import { authenticatedPncpRetry, claimPncpRetry, dispatchPncpRetry, stagePncpRetry } from "./pncpRetryDispatch";
 import { refreshTrackedPncp } from "./trackedPncp";
 import { runTrackedEmailPilot, trackedEmailConfig, TRACKED_EMAIL_ENTITY } from "./trackedEmailPilot";
+import { deliverApprovedRelatedEmail, isApprovedRelatedEmailRequest } from "./radarEmailApprovedTest";
 import { runRadarEmailPilot } from "./radarEmailPilot";
 import { dispatchDeadlineNotifications } from "./deadlineNotifications";
 
@@ -140,6 +141,12 @@ async function syncScheduledSource(source: typeof connectors.$inferSelect, colle
 }
 
 export async function handleScheduledSync(req: Request) {
+  if (req.query?.task === "radar-related-approved-test") {
+    if (!isApprovedRelatedEmailRequest(req.method, req.get("authorization"), new Date(), process.env.VERCEL_ENV === "production")) {
+      throw new ScheduledAuthError("Radar email test rejected.");
+    }
+    return deliverApprovedRelatedEmail();
+  }
   if (req.query?.task === "pncp-retry") {
     const token = authenticatedPncpRetry(req);
     if (!token) throw new ScheduledAuthError("Retry callback rejected.");
