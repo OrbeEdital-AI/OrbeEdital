@@ -6,6 +6,7 @@ import { parsePncpProposalInstant } from "./ingestion";
 import { getPlanUsageSummary } from "./planLimits";
 import { sendTransactionalEmail } from "./email";
 import { isPilotEmail } from "./pilotRecipient";
+import { normalize, phrase, relatedFamiliesFor, relatedItemEvidence } from "./radarEmailRelated";
 
 const DAY = 86400000;
 const ZONE = "America/Sao_Paulo";
@@ -16,10 +17,7 @@ const CONTROL = /^(\d{14})-1-(\d{6,})\/(\d{4})$/;
 const MAIN_SOURCES = ["pncp","compras.gov.br"];
 export { isPilotEmail };
 
-const normalize = (value: string) => value.toLowerCase().normalize("NFD").replace(/\p{M}/gu,"").replace(/[^a-z0-9]+/g," ").trim();
 const generic = new Set(["material","materiais","equipamento","equipamentos","produto","produtos","servico","servicos","diversos","geral","publico","publica","tecnologia","educacao"]);
-const stops = new Set(["a","o","e","de","da","do","das","dos","para","com","em"]);
-const phrase = (value: string) => normalize(value).split(" ").filter(token=>token && !stops.has(token)).map(token=>token.length>4 && /[aeo]s$/.test(token) ? token.slice(0,-1):token).join(" ");
 export const profileTerms = (values: string[]) => [...new Set(values.map(phrase))].filter(value => {
   const tokens = value.split(" ");
   return tokens.length >= 2 && tokens.some(token => /[a-z]{3}/.test(token) && !generic.has(token));
@@ -54,30 +52,36 @@ export function eligibleRound(runs: Array<Record<string,unknown>>) {
   });
 }
 
-type Match = {control: string; title: string; agency: string | null; municipality: string | null; state: string | null; deadline: Date; url: string; evidence: NonNullable<ReturnType<typeof itemEvidence>>};
+type Match = {control: string; title: string; agency: string | null; municipality: string | null; state: string | null; deadline: Date; url: string; evidence: NonNullable<ReturnType<typeof itemEvidence>>; related?: {label: string; basis: string}};
 const esc = (value:string) => value.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));
 const hour = (date:Date) => Number(new Intl.DateTimeFormat("en-GB",{timeZone:ZONE,hour:"2-digit",hourCycle:"h23"}).format(date));
 const dayKey = (date:Date) => new Intl.DateTimeFormat("sv-SE",{timeZone:ZONE,year:"numeric",month:"2-digit",day:"2-digit"}).format(date);
 export const roundKey = (date:Date) => `${dayKey(date)}T${String(hour(date)).padStart(2,"0")}`;
 const deadlineText = (date:Date) => new Intl.DateTimeFormat("pt-BR",{timeZone:ZONE,dateStyle:"short",timeStyle:"short"}).format(date);
 export function messageFor(matches: Match[], now: Date, daily: boolean) {
-  const count = matches.length;
-  const countLabel = count === 1 ? "1 oportunidade compatível" : `${count} oportunidades compatíveis`;
+  const directCount = matches.filter(match => !match.related).length;
+  const relatedCount = matches.length - directCount;
+  const directLabel = directCount === 1 ? "1 oportunidade compatível" : `${directCount} oportunidades compatíveis`;
+  const relatedLabel = relatedCount === 1 ? "1 sugestão relacionada" : `${relatedCount} sugestões relacionadas`;
+  const countLabel = [directCount ? directLabel : "", relatedCount ? relatedLabel : ""].filter(Boolean).join(" e ");
   const heading = daily ? "Resumo de oportunidades" : "Propostas encerram nas próximas 24 horas";
   const subject = daily ? `[Piloto OrbeEdital] Radar Profissional | ${countLabel}` : `[Piloto OrbeEdital] Prazo próximo | ${countLabel}`;
   const displayDate = new Intl.DateTimeFormat("pt-BR",{timeZone:ZONE,dateStyle:"long"}).format(now);
-  const intro = "Selecionamos oportunidades com itens que correspondem ao perfil da sua empresa.";
+  const intro = directCount ? "Selecionamos oportunidades com itens que correspondem ao perfil da sua empresa."
+    : "Selecionamos oportunidades relacionadas ao ramo da sua empresa.";
+  const relatedIntro = "São oportunidades para avaliar. A relação com o ramo não confirma que sua empresa fornece o item ou atende aos requisitos.";
   const footer = "A correspondência de um item não garante habilitação. Confirme o objeto completo, o prazo e as condições no edital oficial.";
   const scope = "Esta seleção não representa todos os editais disponíveis. Mensagem do piloto do Radar Profissional.";
   const cards = [...matches].sort((a,b)=>+a.deadline-+b.deadline).map(match => {
     const location = [match.municipality,match.state].filter(Boolean).join("/");
     const buyer = [match.agency,location].filter(Boolean).join(" · ");
-    const itemLabel = match.evidence.itemNumber ? `Item ${match.evidence.itemNumber}` : "Item correspondente";
+    const itemLabel = match.evidence.itemNumber ? `Item ${match.evidence.itemNumber}` : match.related ? "Item identificado" : "Item correspondente";
+    const reason = match.related ? `${match.related.label}. ${match.related.basis}.` : "";
     const deadline = `${deadlineText(match.deadline)} (Brasília)`;
     const urgent = +match.deadline > +now && +match.deadline - +now <= DAY;
     const url = officialLink(match.control);
-    return {
-      text: [urgent ? "ENCERRA EM ATÉ 24 HORAS" : "",match.title,buyer,`Prazo para propostas: ${deadline}`,`${itemLabel}: ${match.evidence.description}`,url ? `Consultar edital no PNCP: ${url}` : ""].filter(Boolean).join("\n"),
+    return { related: Boolean(match.related),
+      text: [urgent ? "ENCERRA EM ATÉ 24 HORAS" : "",match.title,buyer,`Prazo para propostas: ${deadline}`,`${itemLabel}: ${match.evidence.description}`,reason ? `Por que apareceu: ${reason}` : "",url ? `Consultar edital no PNCP: ${url}` : ""].filter(Boolean).join("\n"),
       html: `<tr><td style="padding:0 0 16px">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #dbe4ef;border-radius:12px">
           <tr><td style="padding:20px;overflow-wrap:anywhere">
@@ -85,15 +89,19 @@ export function messageFor(matches: Match[], now: Date, daily: boolean) {
             <h2 style="font-size:17px;line-height:1.45;color:#102b4e;margin:0 0 8px">${esc(match.title)}</h2>
             ${buyer ? `<p style="font-size:14px;color:#42556e;margin:0 0 16px">${esc(buyer)}</p>` : ""}
             <p style="background:#eef5ff;border-left:3px solid #235fa8;padding:10px 12px;font-size:14px;line-height:1.5;margin:0 0 16px;color:#153b68"><strong>Prazo para propostas</strong><br>${esc(deadline)}</p>
-            <p style="font-size:14px;line-height:1.55;margin:0 0 18px;color:#24364d"><strong>${esc(itemLabel)} · Correspondência com o perfil</strong><br>${esc(match.evidence.description)}</p>
+            <p style="font-size:14px;line-height:1.55;margin:0 0 18px;color:#24364d"><strong>${esc(itemLabel)} · ${reason ? "Evidência no edital" : "Correspondência com o perfil"}</strong><br>${esc(match.evidence.description)}</p>
+            ${reason ? `<p style="font-size:14px;line-height:1.55;margin:0 0 18px;color:#24364d"><strong>Por que apareceu:</strong> ${esc(reason)}</p>` : ""}
             ${url ? `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="#174e8b" style="border-radius:6px"><a href="${esc(url)}" style="display:inline-block;padding:12px 16px;color:#fff;text-decoration:none;font-weight:bold;font-size:14px;line-height:20px">Consultar edital no PNCP</a></td></tr></table>` : ""}
           </td></tr>
         </table></td></tr>`,
     };
   });
+  const hits = cards.filter(card=>!card.related);
+  const suggestions = cards.filter(card=>card.related);
   return {
     subject,
-    text: [`OrbeEdital | Radar Profissional\n${heading} · ${displayDate}\n${countLabel}`,intro,...cards.map(card=>card.text),footer,scope].join("\n\n"),
+    text: [`OrbeEdital | Radar Profissional\n${heading} · ${displayDate}\n${countLabel}`,intro,...hits.map(card=>card.text),
+      ...(suggestions.length ? ["Também pode interessar", relatedIntro, ...suggestions.map(card=>card.text)] : []),footer,scope].join("\n\n"),
     html: `<!doctype html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
       <body style="margin:0;padding:0;background:#f2f6fb;font-family:Arial,Helvetica,sans-serif;color:#17263a">
         <div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${esc(countLabel + ". Confira os itens e prazos na fonte oficial.")}</div>
@@ -105,8 +113,13 @@ export function messageFor(matches: Match[], now: Date, daily: boolean) {
               <p style="margin:0;color:#dcecff;font-size:14px;line-height:1.45">${esc(countLabel)} · ${esc(displayDate)}</p>
             </td></tr>
             <tr><td style="padding:20px 16px 0;text-align:left"><p style="font-size:15px;line-height:1.55;margin:0 0 16px">${esc(intro)}</p>
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${cards.map(card=>card.html).join("")}</table>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${hits.map(card=>card.html).join("")}</table>
             </td></tr>
+            ${suggestions.length ? `<tr><td style="padding:4px 16px 0;text-align:left">
+              <h2 style="margin:0 0 8px;color:#102b4e;font-size:18px">Também pode interessar</h2>
+              <p style="margin:0 0 16px;font-size:14px;color:#42556e;line-height:1.5">${esc(relatedIntro)}</p>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${suggestions.map(card=>card.html).join("")}</table>
+            </td></tr>` : ""}
             <tr><td style="border-top:1px solid #dbe4ef;padding:16px;color:#46576c;font-size:13px;line-height:1.55;text-align:left">
               <p style="margin:0 0 8px">${esc(footer)}</p><p style="margin:0">${esc(scope)}</p>
             </td></tr>
@@ -117,7 +130,7 @@ export function messageFor(matches: Match[], now: Date, daily: boolean) {
   };
 }
 
-export async function pilotMatches(userId: string, now: Date, daily: boolean) {
+export async function pilotMatches(userId: string, now: Date, daily: boolean, includeRelated = false) {
   const db = getDb();
   const rows = await db.select({id:users.id,email:users.email,companyId:companyMembers.companyId,profile:companyProfiles})
     .from(users).innerJoin(companyMembers,eq(users.id,companyMembers.userId))
@@ -128,8 +141,10 @@ export async function pilotMatches(userId: string, now: Date, daily: boolean) {
   const usage = await getPlanUsageSummary(owner.id);
   if (!usage.hasSubscription || usage.plan?.code!=="profissional") return null;
   const {profile} = owner;
-  const terms = profileTerms([...profile.products,...profile.services,...profile.keywords]);
-  if (!terms.length) return {owner,matches:[]};
+  const capabilities = [...profile.products,...profile.services,...profile.keywords];
+  const terms = profileTerms(capabilities);
+  const families = includeRelated ? relatedFamiliesFor(profile.segments, capabilities) : [];
+  if (!terms.length && !families.length) return {owner,matches:[]};
   const states = profile.servedStates.map(s=>s.toUpperCase()).filter(s=>/^[A-Z]{2}$/.test(s));
   const cities = profile.servedMunicipalities.map(normalize).filter(s=>s && !["todos","todas","todos os municipios"].includes(s));
   const candidates = await db.select({id:opportunities.id,control:opportunities.controlNumber,title:opportunities.title,agency:opportunities.agencyName,municipality:opportunities.municipality,state:opportunities.state,openingRaw:sql<string|null>`coalesce(${opportunities.rawData}->'raw'->>'dataAberturaProposta',${opportunities.rawData}->'raw'->>'dataAberturaPropostaPncp')`,
@@ -154,21 +169,40 @@ export async function pilotMatches(userId: string, now: Date, daily: boolean) {
       .from(opportunityItems).where(inArray(opportunityItems.opportunityId,batch.map(row=>row.id)))
       .orderBy(opportunityItems.opportunityId,opportunityItems.itemNumber,opportunityItems.id).limit(20000);
     const evidence = new Map<string,NonNullable<ReturnType<typeof itemEvidence>>>();
+    const suggest = new Map<string,NonNullable<ReturnType<typeof relatedItemEvidence>>>();
     for (const item of items) {
       if (evidence.has(item.id)) continue;
-      const match = itemEvidence(item,terms);
-      if(match) evidence.set(item.id,match);
+      const match = terms.length ? itemEvidence(item,terms) : null;
+      if (match) evidence.set(item.id,match);
+      else if (families.length && !suggest.has(item.id)) {
+        const related = relatedItemEvidence(item,families,terms);
+        if (related) suggest.set(item.id,related);
+      }
     }
     for(const row of batch) {
-      const proof=evidence.get(row.id);
+      const exact = evidence.get(row.id);
+      const suggestion = exact ? undefined : suggest.get(row.id);
+      const proof = exact ?? suggestion;
       const url=row.control && officialLink(row.control);
       const deadline=proposalWindow(row.openingRaw,row.deadlineRaw,now,daily);
       if(proof && row.control && deadline && url) matched.push({
-        control:row.control,title:row.title,agency:row.agency,municipality:row.municipality,state:row.state,deadline,url,evidence:proof,
+        control:row.control,title:row.title,agency:row.agency,municipality:row.municipality,state:row.state,deadline,url,evidence:proof,related:suggestion?.related,
       });
     }
   }
   return {owner,matches:matched.sort((a,b)=>+a.deadline-+b.deadline)};
+}
+
+export function selectRadarEmailBatch(matches: Match[], sent: ReadonlySet<string>) {
+  const fresh = new Map<string,Match>();
+  let suggestions = 0;
+  for (const match of [...matches].sort((a,b)=>Number(Boolean(a.related))-Number(Boolean(b.related)) || +a.deadline-+b.deadline)) {
+    if (sent.has(match.control) || fresh.has(match.control) || (match.related && suggestions >= 2)) continue;
+    fresh.set(match.control,match);
+    if (match.related) suggestions++;
+    if (fresh.size===8) break;
+  }
+  return [...fresh.values()];
 }
 
 export async function runRadarEmailPilot(runs: Array<Record<string,unknown>>, now: Date = new Date()) {
@@ -177,10 +211,11 @@ export async function runRadarEmailPilot(runs: Array<Record<string,unknown>>, no
   if ((mode!=="dry-run" && mode!=="send") || !userId || !/^[a-f0-9-]{36}$/i.test(userId) || process.env.VERCEL_ENV !== "production") return {status:"disabled"};
   if (!eligibleRound(runs)) return {status:"partial_collection"};
   const round = roundKey(now);
-  const result = await pilotMatches(userId,now,true);
+  // Leave the new email section off until the pilot owner approves the wording.
+  const result = await pilotMatches(userId,now,true,process.env.ORBE_RADAR_EMAIL_RELATED_PILOT === "enabled");
   if (!result) return {status:"restricted"};
   const {owner,matches}=result;
-  if (mode==="dry-run" || !matches.length) return {status:mode==="dry-run"?"dry_run":"no_matches",matches:matches.length};
+  if (mode==="dry-run" || !matches.length) return {status:mode==="dry-run"?"dry_run":"no_matches",matches:matches.length,related:matches.filter(match=>match.related).length};
   const db = getDb();
   // PostgreSQL serializes reservation for this pilot. Reserve before SMTP to avoid
   // duplicate mail if a concurrent cron runs or provider acceptance is ambiguous.
@@ -193,13 +228,7 @@ export async function runRadarEmailPilot(runs: Array<Record<string,unknown>>, no
     const seen=await tx.select({control:auditLogs.entityId}).from(auditLogs).where(and(
       eq(auditLogs.actorUserId,owner.id),inArray(auditLogs.action,[RESERVED,"orbe_ai.radar_email.test_professional_layout.accepted"]),
       eq(auditLogs.entityType,ENTITY),inArray(auditLogs.entityId,matches.map(m=>m.control))));
-    const sent = new Set(seen.map(r=>r.control));
-    const fresh = new Map<string,Match>();
-    for (const match of matches) {
-      if (!sent.has(match.control) && !fresh.has(match.control)) fresh.set(match.control,match);
-      if (fresh.size===8) break;
-    }
-    const batch = [...fresh.values()];
+    const batch = selectRadarEmailBatch(matches,new Set(seen.map(r=>r.control)));
     if(batch.length) await tx.insert(auditLogs).values([
       {actorUserId:owner.id,companyId:owner.companyId,action:ROUND_RESERVED,entityType:ENTITY,entityId:round},
       ...batch.map(m=>({actorUserId:owner.id,companyId:owner.companyId,action:RESERVED,entityType:ENTITY,entityId:m.control})),
@@ -214,6 +243,6 @@ export async function runRadarEmailPilot(runs: Array<Record<string,unknown>>, no
     await db.insert(auditLogs).values({actorUserId:owner.id,companyId:owner.companyId,action:"orbe_ai.radar_email.delivery_unconfirmed",entityType:ENTITY,details:{count:selected.length}}).catch(()=>undefined);
     return {status:"delivery_unconfirmed"};
   }
-  await db.insert(auditLogs).values({actorUserId:owner.id,companyId:owner.companyId,action:"orbe_ai.radar_email.accepted",entityType:ENTITY,details:{count:selected.length}}).catch(()=>undefined);
-  return {status:"accepted",count:selected.length};
+  await db.insert(auditLogs).values({actorUserId:owner.id,companyId:owner.companyId,action:"orbe_ai.radar_email.accepted",entityType:ENTITY,details:{count:selected.length,related:selected.filter(match=>match.related).length}}).catch(()=>undefined);
+  return {status:"accepted",count:selected.length,related:selected.filter(match=>match.related).length};
 }

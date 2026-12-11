@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { eligibleRound, isPilotEmail, itemEvidence, messageFor, officialLink, profileTerms, proposalWindow, roundKey, runRadarEmailPilot } from "./radarEmailPilot";
+import { selectRadarEmailBatch, eligibleRound, isPilotEmail, itemEvidence, messageFor, officialLink, profileTerms, proposalWindow, roundKey, runRadarEmailPilot } from "./radarEmailPilot";
+import { relatedFamiliesFor, relatedItemEvidence } from "./radarEmailRelated";
 const complete=[{source:"compras.gov.br",status:"completed"},{source:"pncp",status:"completed"}];
 const now=new Date("2026-12-09T12:00:00Z");
 afterEach(()=>vi.unstubAllEnvs());
@@ -67,4 +68,51 @@ describe("Radar Profissional: piloto",()=>{
    expect(roundKey(new Date("2026-12-09T18:03:00Z"))).toBe("2026-12-09T15");
    expect(roundKey(new Date("2026-12-10T00:00:00Z"))).toBe("2026-12-09T21");
  });
+});
+
+describe("suggestions beyond explicit capabilities", () => {
+  const item = (description: string) => ({ description, itemNumber: "4" });
+  it("requires indexed proof of a related product with a specific profile signal", () => {
+    const families = relatedFamiliesFor(["Tecnologia"],["Amplificador de voz","Caixas de som portáteis"]);
+    const terms = profileTerms(["Amplificador de voz","Caixas de som portáteis"]);
+    const suggestion = relatedItemEvidence(item("Microfone de lapela sem fio para uso em sala de aula"),families,terms);
+    expect(suggestion?.related).toEqual({label:"Áudio portátil e amplificação",basis:"Área do perfil: amplificador de voz"});
+    expect(relatedItemEvidence(item("Caixas de som portáteis"),families,terms)).toBeNull();
+    expect(relatedItemEvidence(item("Materiais diversos de áudio e tecnologia"),families,terms)).toBeNull();
+    expect(relatedItemEvidence(item("Caixa de som portátil para alarme de viatura"),families,terms)).toBeNull();
+    expect(relatedItemEvidence(item("Microfone de lapela sem fio"),relatedFamiliesFor(["Tecnologia"],[]),[])).toBeNull();
+    expect(relatedItemEvidence(item("Painel acústico"),families,terms)).toBeNull();
+  });
+  it("can use sector signals without exact model, but never an unrelated generic sector", () => {
+    const school = item("Lousa digital interativa com caneta e instalação");
+    expect(relatedItemEvidence(school,relatedFamiliesFor(["Educação","Tecnologia"],[]),[])?.related.basis).toContain("educação e tecnologia");
+    expect(relatedItemEvidence(school,relatedFamiliesFor(["Educação"],[]),[])).toBeNull();
+    const charging = relatedFamiliesFor([],["Carros de Recarga"]);
+    expect(relatedItemEvidence(item("Armário para recarga de tablets"),charging,[])).not.toBeNull();
+    expect(relatedItemEvidence(item("Estação de recarga para veículos elétricos"),charging,[])).toBeNull();
+    expect(relatedItemEvidence(item("Armário para recarga de tablets "+ "a".repeat(500)),charging,[])).toBeNull();
+  });
+  it("deduplicates across reasons and rounds, ranks exact hits first and caps suggestions at two", () => {
+    const build = (n: number, related = true) => ({
+      control: `28576080000147-1-${String(n).padStart(6,"0")}/2026`,title:`Edital ${n}`,agency:null,municipality:null,state:null,
+      deadline:new Date(+now+n*86400000),url:"",
+      evidence:{description:"Item verificável",itemNumber:"4",term:"teste"},
+      ...(related?{related:{label:"Área",basis:"Motivo"}}:{}),
+    });
+    expect(selectRadarEmailBatch([build(1),build(2),build(2,false),build(3),build(4),build(5),build(7,false)],new Set([build(1).control])).map(x=>[x.title,Boolean(x.related)]))
+      .toEqual([["Edital 2",false],["Edital 7",false],["Edital 3",true],["Edital 4",true]]);
+    expect(selectRadarEmailBatch(Array.from({length:10},(_,i)=>build(i+1,false)).concat(build(20)),new Set())).toHaveLength(8);
+  });
+  it("labels related-only messages as suggestions, with an escaped reason and official evidence", () => {
+    const control="28576080000147-1-000227/2026";
+    const content=messageFor([{control,url:officialLink(control)!,title:"Aquisição de equipamentos",agency:"Órgão do exemplo",municipality:"Recife",state:"PE",
+      deadline:new Date("2026-12-15T12:00:00Z"), evidence:{itemNumber:"4",description:"Microfone de lapela sem fio",term:"microfone lapela sem fio"},
+      related:{label:"Áudio portátil",basis:"Área <perfil>"}}],now,true);
+    expect(content.subject).toContain("1 sugestão relacionada");
+    expect(content.text).toContain("Também pode interessar");
+    expect(content.text).toContain("Item 4: Microfone de lapela sem fio");
+    expect(content.html).toContain("Área &lt;perfil&gt;");
+    expect(content.html).not.toContain("Correspondência com o perfil");
+    expect(content.html).toContain(officialLink(control)!);
+  });
 });
