@@ -1,3 +1,4 @@
+import { getRenewalPreview } from "./services/renewalPilot";
 import { getCollectionCoverage } from "./services/collectionCoverage";
 import { runRadarLicitaSystem } from "./services/orberadar-licitasystem";
 import { trackedPncpUrls } from "./services/trackedPncp";
@@ -369,6 +370,7 @@ export const appRouter = router({
     }).from(plans).where(and(eq(plans.active, true), inArray(plans.code, ["essencial", "profissional", "teste-gratis"])))),
     access: authenticatedProcedure.query(({ ctx }) => getSubscriptionAccess(ctx.user.id)),
     usage: authenticatedProcedure.query(({ ctx }) => getPlanUsageSummary(ctx.user.id)),
+    renewalPreview: authenticatedProcedure.query(({ ctx }) => getRenewalPreview(ctx.user)),
     resumePlan: authenticatedProcedure.query(async ({ ctx }) => {
       const db = getDb();
       const [membership] = await db.select({ companyId: companyMembers.companyId })

@@ -31,6 +31,8 @@ export function BillingPage() {
   const usage = trpc.billing.usage.useQuery();
   const profile = trpc.account.profile.useQuery();
   const utils = trpc.useUtils();
+  const renewalPilot = trpc.billing.renewalPreview.useQuery();
+  const [showRenewalPreview, setShowRenewalPreview] = useState(false);
   const changePlan = trpc.billing.changePlan.useMutation({
     onSuccess: async result => {
       if ("paymentId" in result) {
@@ -102,6 +104,22 @@ export function BillingPage() {
             </div>
             <p className="text-xl font-bold text-[#102B4E]">{money(current.monthlyPriceCents / 100)}<span className="text-sm font-normal text-slate-500">/mês</span></p>
           </div>
+          {renewalPilot.data && (
+            <div className="rounded-xl border border-cyan-200 bg-cyan-50 p-4 text-sm text-slate-800">
+              <p className="font-semibold text-[#102B4E]">Piloto de renovação por Pix</p>
+              <p className="mt-1">Simulação exclusiva desta conta. Não gera cobrança nem altera a assinatura.</p>
+              <button aria-expanded={showRenewalPreview} type="button"
+                className="mt-3 rounded-lg bg-[#102B4E] px-4 py-2 font-semibold text-white"
+                onClick={() => setShowRenewalPreview(value => !value)}>
+                {showRenewalPreview ? "Fechar simulação" : "Simular renovação por Pix"}
+              </button>
+              {showRenewalPreview && <div role="status" className="mt-3">
+                <p>{renewalPilot.data.planName} · {money(renewalPilot.data.amountCents / 100)} · {renewalPilot.data.interval === "annual" ? "anual" : "mensal"}</p>
+                <p>Vigência atual: <strong>{renewalPilot.data.currentPeriodEnd}</strong></p>
+                <p>Vigência estimada se renovar hoje: <strong>{renewalPilot.data.projectedPeriodEnd}</strong></p>
+              </div>}
+            </div>
+          )}
           <div className="grid gap-4 md:grid-cols-3">
             {meters.map(meter => <UsageMeter key={meter.label} label={meter.label} used={meter.used} limit={meter.limit} />)}
           </div>
