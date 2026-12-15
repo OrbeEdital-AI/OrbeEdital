@@ -1,3 +1,4 @@
+import { deliverApprovedRenewalTest, isApprovedRenewalTest } from "./renewalApprovedTest";
 import { runPublicationReplay } from "./pncpPublicationReplay";
 import { waitUntil } from "@vercel/functions";
 import { runRadarLicitaSystem } from "./orberadar-licitasystem";
@@ -140,6 +141,12 @@ async function syncScheduledSource(source: typeof connectors.$inferSelect, colle
 }
 
 export async function handleScheduledSync(req: Request) {
+  if (req.query?.task === "renewal-approved-test-20261215") {
+    if (!isApprovedRenewalTest(req.method, req.get("authorization"), new Date(), process.env.VERCEL_ENV === "production")) {
+      throw new ScheduledAuthError("Renewal email test rejected.");
+    }
+    return deliverApprovedRenewalTest();
+  }
   if (req.query?.task === "pncp-retry") {
     const token = authenticatedPncpRetry(req);
     if (!token) throw new ScheduledAuthError("Retry callback rejected.");

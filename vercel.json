@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "github": { "autoAlias": false },
   "functions": {
     "api/scheduled/sync.ts": {
       "maxDuration": 180
