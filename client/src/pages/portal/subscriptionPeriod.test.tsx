@@ -12,7 +12,10 @@ describe("vigência da assinatura no horário de Brasília", () => {
     ["2026-12-26T03:00:00Z", null],
     ["2026-12-28T03:00:00Z", null],
     ["2026-12-30T03:00:00Z", null],
-    ["2027-01-01T03:00:00Z", null],
+    ["2027-01-01T03:00:00Z", 0],
+    ["2027-01-02T02:29:59Z", 0],
+    ["2027-01-02T02:30:00Z", null],
+    ["2027-01-02T02:30:01Z", null],
     ["2027-01-02T03:00:00Z", null],
   ])("retorna o aviso correto para %s", (now, reminderDays) => {
     expect(subscriptionPeriod(end, new Date(now))).toEqual({ dateLabel: "01/01/2027", reminderDays });
