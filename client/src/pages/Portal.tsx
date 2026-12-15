@@ -25,6 +25,7 @@ import type { AnyOpportunity } from "./portal/common";
 import { AdminOverview, FinancePage, SourcesPage } from "./portal/AdminPages";
 import { ProfilePage, SavedSearches } from "./portal/AccountPages";
 import { BillingPage } from "./portal/BillingPage";
+import { subscriptionPeriod } from "./portal/subscriptionPeriod";
 import { AgendaPage, NotificationsPage } from "./portal/AgendaNotifications";
 import { SupportPage } from "./SupportPages";
 import { OrbeAIPage } from "./OrbeAIPage";
@@ -95,6 +96,7 @@ export default function Portal() {
   });
   const accessReady = subscriptionAccess.data?.hasSubscription === true;
   const planUsage = trpc.billing.usage.useQuery(undefined, { enabled: !!auth.user && emailVerified && accessReady, refetchInterval: window.location.search.includes("checkout=return") ? 5000 : false });
+  const period = path === "/app" ? subscriptionPeriod(planUsage.data?.plan?.currentPeriodEnd) : null;
   const verifyPayment = trpc.billing.verifyPayment.useMutation({
     onSuccess: async result => {
       await Promise.all([planUsage.refetch(), subscriptionAccess.refetch()]);
@@ -488,6 +490,15 @@ export default function Portal() {
               </>
             </Route>
             <Route path="/app">
+              {period?.reminderDays && (
+                <aside aria-label="Aviso sobre a vigência do plano" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+                  <div>
+                    <p className="font-semibold">{period.reminderDays === 1 ? "Falta 1 dia" : `Faltam ${period.reminderDays} dias`} para o fim da vigência atual</p>
+                    <p className="mt-1">Seu plano está vigente até {period.dateLabel}.</p>
+                  </div>
+                  <Link href="/app/billing" className="font-semibold underline underline-offset-2">Ver minha assinatura</Link>
+                </aside>
+              )}
               <Dashboard
                 summary={summary.data}
                 loading={summary.isLoading}

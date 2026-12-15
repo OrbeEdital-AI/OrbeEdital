@@ -3,6 +3,7 @@ import { useLocation } from "wouter";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { money, Loading, ErrorState } from "./common";
+import { subscriptionPeriod } from "./subscriptionPeriod";
 
 function UsageMeter({ label, used, limit }: { label: string; used: number; limit: number }) {
   const percentage = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
@@ -70,6 +71,7 @@ export function BillingPage() {
   const quotaText = (value: number | undefined) => value === undefined ? "Não informado" : value === 0 ? "Sem limite numérico" : value.toLocaleString("pt-BR");
   const planQuota = (plan: typeof essential, key: typeof quotaRows[number]["key"]) => plan?.limits?.[key] === undefined ? undefined : Number(plan.limits[key]);
   const current = usage.data?.plan;
+  const period = subscriptionPeriod(current?.currentPeriodEnd);
 
   const counters = usage.data?.usage;
   const limits = usage.data?.limits;
@@ -89,7 +91,6 @@ export function BillingPage() {
         <a className="mt-2 inline-block text-sm font-semibold text-cyan-800 underline underline-offset-2" href="/cancelamento">Renovação, cancelamento e reembolso</a>
       </section>
 
-      {(plans.data ?? []).some(plan => plan.monthlyPriceCents > 0 && plan.monthlyPriceCents < 9900) && <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"><strong>Atenção aos preços cadastrados:</strong> há valores mensais abaixo de R$ 99,00. Confirme com a administração se são preços de teste antes de contratar. O checkout utilizará o valor atualmente cadastrado no sistema.</div>}
       {current ? (
         <section className="space-y-4 rounded-xl border border-emerald-200 bg-white p-5 shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -97,6 +98,7 @@ export function BillingPage() {
               <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">Seu plano atual</p>
               <h3 className="mt-1 text-xl font-bold text-[#102B4E]">{current.name}</h3>
               <p className="mt-1 text-sm text-slate-500">Status: {current.status === "trialing" ? "Período de avaliação" : "Ativo"}</p>
+              <p className="mt-1 text-sm text-slate-600">Vigência atual até: <strong>{period?.dateLabel ?? "Não informada"}</strong></p>
             </div>
             <p className="text-xl font-bold text-[#102B4E]">{money(current.monthlyPriceCents / 100)}<span className="text-sm font-normal text-slate-500">/mês</span></p>
           </div>
@@ -111,26 +113,6 @@ export function BillingPage() {
         </section>
       )}
 
-      {essential && professional && <section className="rounded-xl border bg-white p-5 shadow-sm" aria-labelledby="comparison-title">
-        <h3 id="comparison-title" className="text-lg font-bold text-[#102B4E]">Comparação rápida dos planos</h3>
-        <p className="mt-1 text-xs text-slate-500">Valores e cotas exibidos conforme o cadastro atual. As cotas abaixo são compartilhadas pela empresa, exceto o chat da IA.</p>
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[440px] text-left text-sm">
-            <thead><tr className="border-b text-slate-600"><th scope="col" className="py-3 pr-3">Recurso</th><th scope="col" className="p-3">Essencial</th><th scope="col" className="p-3">Profissional</th></tr></thead>
-            <tbody>
-              {quotaRows.map(row => <tr key={row.key} className="border-b"><th scope="row" className="py-3 pr-3 font-medium">{row.label}</th><td className="p-3">{quotaText(planQuota(essential, row.key))}</td><td className="p-3 font-semibold">{quotaText(planQuota(professional, row.key))}</td></tr>)}
-              {[
-                ["PNCP, Compras.gov.br e filtros", "Incluído", "Incluído"],
-                ["Análise de edital com IA", "Disponível", "Disponível"],
-                ["Radar e busca assistida por IA", "Não incluído", "Incluído"],
-                ["Chat Orbe IA", "Não incluído", "60 mensagens/usuário/dia"],
-                ["Atendimento", "Padrão", "Prioritário"],
-              ].map(row => <tr key={row[0]} className="border-b"><th scope="row" className="py-3 pr-3 font-medium">{row[0]}</th><td className="p-3">{row[1]}</td><td className="p-3 font-semibold">{row[2]}</td></tr>)}
-            </tbody>
-          </table>
-        </div>
-        {quotaRows.some(row => { const low = planQuota(essential, row.key); const high = planQuota(professional, row.key); return low !== undefined && high !== undefined && low > 0 && high > low; }) && <p className="mt-3 text-sm text-cyan-900">Diferença do Profissional: {quotaRows.map(row => { const low = planQuota(essential, row.key); const high = planQuota(professional, row.key); return low !== undefined && high !== undefined && low > 0 && high > low ? `+${(high - low).toLocaleString("pt-BR")} ${row.label.toLowerCase()}` : null; }).filter(Boolean).join(" · ")}.</p>}
-      </section>}
       <section className="grid gap-4 md:grid-cols-2">
         {(plans.data ?? []).map(plan => {
           const isCurrent = current?.code === plan.code;
@@ -198,6 +180,26 @@ export function BillingPage() {
       {!plans.data?.length && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">Os planos ainda não estão disponíveis. Entre em contato com o suporte.</div>
       )}
+      {essential && professional && <section className="rounded-xl border bg-white p-5 shadow-sm" aria-labelledby="comparison-title">
+        <h3 id="comparison-title" className="text-lg font-bold text-[#102B4E]">Comparação rápida dos planos</h3>
+        <p className="mt-1 text-xs text-slate-500">Valores e cotas exibidos conforme o cadastro atual. As cotas abaixo são compartilhadas pela empresa, exceto o chat da IA.</p>
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full min-w-[440px] text-left text-sm">
+            <thead><tr className="border-b text-slate-600"><th scope="col" className="py-3 pr-3">Recurso</th><th scope="col" className="p-3">Essencial</th><th scope="col" className="p-3">Profissional</th></tr></thead>
+            <tbody>
+              {quotaRows.map(row => <tr key={row.key} className="border-b"><th scope="row" className="py-3 pr-3 font-medium">{row.label}</th><td className="p-3">{quotaText(planQuota(essential, row.key))}</td><td className="p-3 font-semibold">{quotaText(planQuota(professional, row.key))}</td></tr>)}
+              {[
+                ["PNCP, Compras.gov.br e filtros", "Incluído", "Incluído"],
+                ["Análise de edital com IA", "Disponível", "Disponível"],
+                ["Radar e busca assistida por IA", "Não incluído", "Incluído"],
+                ["Chat Orbe IA", "Não incluído", "60 mensagens/usuário/dia"],
+                ["Atendimento", "Padrão", "Prioritário"],
+              ].map(row => <tr key={row[0]} className="border-b"><th scope="row" className="py-3 pr-3 font-medium">{row[0]}</th><td className="p-3">{row[1]}</td><td className="p-3 font-semibold">{row[2]}</td></tr>)}
+            </tbody>
+          </table>
+        </div>
+        {quotaRows.some(row => { const low = planQuota(essential, row.key); const high = planQuota(professional, row.key); return low !== undefined && high !== undefined && low > 0 && high > low; }) && <p className="mt-3 text-sm text-cyan-900">Diferença do Profissional: {quotaRows.map(row => { const low = planQuota(essential, row.key); const high = planQuota(professional, row.key); return low !== undefined && high !== undefined && low > 0 && high > low ? `+${(high - low).toLocaleString("pt-BR")} ${row.label.toLowerCase()}` : null; }).filter(Boolean).join(" · ")}.</p>}
+      </section>}
     </div>
   );
 }
