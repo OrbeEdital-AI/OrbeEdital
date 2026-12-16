@@ -1,3 +1,4 @@
+import { dispatchRenewalEmails } from "./renewalEmail";
 import { runPublicationReplay } from "./pncpPublicationReplay";
 import { waitUntil } from "@vercel/functions";
 import { runRadarLicitaSystem } from "./orberadar-licitasystem";
@@ -160,6 +161,13 @@ export async function handleScheduledSync(req: Request) {
     return runPublicationReplay();
   }
   if (taskUid === "supabase-cron:all-sources" && req.query?.task === "items") {
+    // Run independently of PNCP: an unavailable source cannot suppress renewal mail.
+    if (req.method === "POST" && process.env.VERCEL_ENV === "production") {
+      waitUntil(dispatchRenewalEmails().then(result => {
+        console.info("[renewal-email]", result);
+      }).catch(() => console.error("[renewal-email] runner failed")));
+    }
+
     const [result, tracked] = await Promise.all([
       indexPncpItems(80),
       refreshTrackedPncp().catch(() => ({ unavailable: true })),
