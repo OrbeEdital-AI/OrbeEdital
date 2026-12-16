@@ -92,7 +92,7 @@ export default function Portal() {
   const subscriptionAccess = trpc.billing.access.useQuery(undefined, {
     enabled: !!auth.user && emailVerified,
     retry: 1,
-    refetchInterval: window.location.search.includes("checkout=return") ? 5000 : false,
+    refetchInterval: window.location.search.includes("checkout=return") ? 5000 : 60000,
   });
   const accessReady = subscriptionAccess.data?.hasSubscription === true;
   const planUsage = trpc.billing.usage.useQuery(undefined, { enabled: !!auth.user && emailVerified && accessReady, refetchInterval: window.location.search.includes("checkout=return") ? 5000 : false });
@@ -277,7 +277,7 @@ export default function Portal() {
         <section className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
           <Wallet className="mx-auto h-11 w-11 text-cyan-700" />
           <h1 className="mt-5 text-2xl font-bold text-[#102B4E]">{returnedFromCheckout ? "Estamos confirmando seu pagamento" : "Ative sua assinatura para acessar o portal"}</h1>
-          <p className="mt-3 text-sm leading-6 text-slate-600">{returnedFromCheckout ? "O Mercado Pago retornou ao OrbeEdital. A liberação acontece automaticamente assim que recebermos a confirmação do pagamento. Esta página verifica o status periodicamente." : "Sua conta foi criada, mas o portal ainda está bloqueado porque não encontramos uma assinatura ativa. Escolha um plano e conclua o pagamento para liberar o acesso."}</p>
+          <p className="mt-3 text-sm leading-6 text-slate-600">{returnedFromCheckout ? "O Mercado Pago retornou ao OrbeEdital. A liberação acontece automaticamente assim que recebermos a confirmação do pagamento. Esta página verifica o status periodicamente." : "Não encontramos uma assinatura vigente. Se o seu plano venceu, renove ou escolha um plano para voltar ao portal."}</p>
           {returnedFromCheckout && <p className="mt-4 text-xs text-slate-500">Não é necessário realizar outro pagamento enquanto a confirmação estiver sendo processada.</p>}
           <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
             <button disabled={verifyPayment.isPending} onClick={() => verifyPayment.mutate()} className="rounded-lg border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 disabled:cursor-wait disabled:opacity-60">{verifyPayment.isPending ? "Consultando Mercado Pago…" : "Verificar pagamento"}</button>

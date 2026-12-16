@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import {
   companyMembers,
   favorites,
@@ -47,7 +47,12 @@ async function getActivePlan(companyId: string) {
   }).from(subscriptions)
     .innerJoin(plans, eq(subscriptions.planId, plans.id))
     .leftJoin(payments, eq(payments.subscriptionId, subscriptions.id))
-    .where(and(eq(subscriptions.companyId, companyId), eq(subscriptions.status, "active"), eq(plans.active, true), or(eq(payments.status, "approved"), and(eq(plans.monthlyPriceCents, 0), eq(subscriptions.provider, "orbeedital")))))
+    .where(and(eq(subscriptions.companyId, companyId), eq(subscriptions.status, "active"), eq(plans.active, true),
+      or(eq(payments.status, "approved"), and(eq(plans.monthlyPriceCents, 0), eq(subscriptions.provider, "orbeedital"))),
+      // One-off Mercado Pago payments grant access only for the stored term.
+      // Recurring subscriptions and internally managed plans keep their existing policy.
+      or(ne(subscriptions.provider, "mercadopago"), isNotNull(subscriptions.providerSubscriptionId), sql`${subscriptions.currentPeriodEnd} > now()`),
+    ))
     .orderBy(desc(subscriptions.createdAt)).limit(1);
   return row ?? null;
 }
