@@ -1,7 +1,9 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { auditLogs, companyMembers, companies, payments, plans, subscriptions, users } from "../../drizzle/schema";
 import { getDb } from "../db";
+import { getSubscriptionAccess } from "./planLimits";
+import { cardTermFromApprovedPayment } from "./subscriptionTerm";
 
 const MP_API = "https://api.mercadopago.com";
 const SITE_URL = (process.env.APP_URL || "https://orbeedital.vercel.app").replace(/\/$/, "");
@@ -225,6 +227,75 @@ export async function createMercadoPagoPix(userId: string, planId: string, inter
 }
 
 
+async function applyApprovedCardTerm(local: typeof subscriptions.$inferSelect, approvedAt: unknown) {
+  const term = cardTermFromApprovedPayment(approvedAt, local.billingInterval);
+  if (!term || term.end <= new Date()) return false;
+
+  // Duplicate and out-of-order notifications (including manual reconciliation)
+  // cannot shorten an already paid period, or extend it twice.
+  const db = getDb();
+  const [applied] = await db.update(subscriptions).set({
+    status: "active", currentPeriodStart: term.start, currentPeriodEnd: term.end,
+    gracePeriodEndsAt: null, updatedAt: new Date(),
+  }).where(and(
+    eq(subscriptions.id, local.id),
+    inArray(subscriptions.status, ["active", "pending", "past_due", "trialing"]),
+    or(isNull(subscriptions.currentPeriodEnd), lt(subscriptions.currentPeriodEnd, term.end)),
+  )).returning({ id: subscriptions.id });
+  if (!applied) return false;
+
+  await db.update(subscriptions).set({
+    status: "cancelled", cancelledAt: new Date(), updatedAt: new Date(),
+  }).where(and(
+    eq(subscriptions.companyId, local.companyId),
+    inArray(subscriptions.status, ["active", "trialing"]),
+    lt(subscriptions.createdAt, local.createdAt),
+  ));
+  return true;
+}
+
+async function activateApprovedPix(local: typeof subscriptions.$inferSelect, approvedAt: Date | null) {
+  if (local.status === "active" || local.currentPeriodEnd || !approvedAt || !Number.isFinite(approvedAt.getTime())) return;
+  const db = getDb();
+  const previousActives = await db.select({
+    id: subscriptions.id, currentPeriodEnd: subscriptions.currentPeriodEnd,
+    provider: subscriptions.provider, providerSubscriptionId: subscriptions.providerSubscriptionId,
+  }).from(subscriptions).where(and(
+    eq(subscriptions.companyId, local.companyId),
+    inArray(subscriptions.status, ["active", "trialing"]),
+    lt(subscriptions.createdAt, local.createdAt),
+  )).orderBy(desc(subscriptions.createdAt));
+
+  const periodStart = previousActives.map(item => item.currentPeriodEnd)
+    .filter((end): end is Date => Boolean(end && end > approvedAt))
+    .sort((a, b) => b.getTime() - a.getTime())[0] ?? approvedAt;
+  const term = cardTermFromApprovedPayment(periodStart.toISOString(), local.billingInterval);
+  if (!term) return;
+  const [applied] = await db.update(subscriptions).set({
+    status: "active", currentPeriodStart: term.start, currentPeriodEnd: term.end,
+    gracePeriodEndsAt: null, updatedAt: new Date(),
+  }).where(and(
+    eq(subscriptions.id, local.id),
+    inArray(subscriptions.status, ["pending", "past_due", "trialing"]),
+    isNull(subscriptions.currentPeriodEnd),
+  )).returning({ id: subscriptions.id });
+  if (!applied || term.end <= new Date()) return;
+
+  for (const previous of previousActives) {
+    if (previous.provider === "mercadopago" && previous.providerSubscriptionId) {
+      try { await cancelMercadoPagoSubscription(previous.id); }
+      catch (error) { console.error("[Mercado Pago Pix] Falha ao cancelar cobrança recorrente anterior:", error instanceof Error ? error.message : "unknown"); }
+    }
+  }
+  await db.update(subscriptions).set({
+    status: "cancelled", cancelledAt: new Date(), updatedAt: new Date(),
+  }).where(and(
+    eq(subscriptions.companyId, local.companyId),
+    inArray(subscriptions.status, ["active", "trialing"]),
+    lt(subscriptions.createdAt, local.createdAt),
+  ));
+}
+
 export async function verifyMercadoPagoPayments(userId: string) {
   const db = getDb();
   const [membership] = await db.select({ companyId: companyMembers.companyId })
@@ -247,13 +318,16 @@ export async function verifyMercadoPagoPayments(userId: string) {
       console.warn("[billing.verifyPayment] Pix reconciliation failed:", error instanceof Error ? error.message : "unknown");
       return null;
     });
-    if (result?.status === "approved") activated += 1;
+    if (result?.status === "approved" && (await getSubscriptionAccess(userId)).hasSubscription) activated += 1;
   }
 
   const pendingSubscriptions = await db.select().from(subscriptions).where(and(
     eq(subscriptions.companyId, membership.companyId),
     eq(subscriptions.provider, "mercadopago"),
-    inArray(subscriptions.status, ["pending", "past_due"]),
+    or(inArray(subscriptions.status, ["pending", "past_due"]), and(
+      eq(subscriptions.status, "active"),
+      or(isNull(subscriptions.currentPeriodEnd), sql`${subscriptions.currentPeriodEnd} <= now()`),
+    )),
   )).orderBy(desc(subscriptions.createdAt)).limit(20);
 
   for (const local of pendingSubscriptions) {
@@ -271,13 +345,16 @@ export async function verifyMercadoPagoPayments(userId: string) {
     if (remote.status === "paused") {
       await db.update(subscriptions).set({ status: "past_due", updatedAt: new Date() })
         .where(eq(subscriptions.id, local.id));
+      continue;
     }
+    if (remote.status !== "authorized") continue;
 
     const invoiceSearch = await mpRequest<any>(
       `/authorized_payments/search?preapproval_id=${encodeURIComponent(local.providerSubscriptionId)}`
     );
     const invoices = Array.isArray(invoiceSearch.results) ? invoiceSearch.results : [];
     for (const invoice of invoices) {
+      if (String(invoice.preapproval_id || invoice.subscription_id || "") !== local.providerSubscriptionId) continue;
       const paymentId = String(invoice.payment?.id || "");
       if (!paymentId) continue;
       const remotePayment = await mpRequest<any>(`/v1/payments/${encodeURIComponent(paymentId)}`);
@@ -299,25 +376,7 @@ export async function verifyMercadoPagoPayments(userId: string) {
           updatedAt: new Date() },
       });
 
-      if (local.status !== "active" && local.status !== "cancelled") {
-        const now = new Date();
-        const periodStart = local.currentPeriodStart || new Date(remotePayment.date_approved || Date.now());
-        const periodEnd = new Date(periodStart);
-        if (local.billingInterval === "annual") periodEnd.setFullYear(periodEnd.getFullYear() + 1);
-        else periodEnd.setMonth(periodEnd.getMonth() + 1);
-        await db.update(subscriptions).set({
-          status: "active", currentPeriodStart: periodStart, currentPeriodEnd: periodEnd,
-          gracePeriodEndsAt: null, updatedAt: now,
-        }).where(eq(subscriptions.id, local.id));
-        await db.update(subscriptions).set({
-          status: "cancelled", cancelledAt: now, updatedAt: now,
-        }).where(and(
-          eq(subscriptions.companyId, local.companyId),
-          inArray(subscriptions.status, ["active", "trialing"]),
-          lt(subscriptions.createdAt, local.createdAt),
-        ));
-        activated += 1;
-      }
+      if (await applyApprovedCardTerm(local, remotePayment.date_approved)) activated += 1;
     }
   }
 
@@ -356,48 +415,7 @@ export async function getMercadoPagoPixStatus(userId: string, paymentId: string)
   if (paymentStatus === "approved" && payment.subscriptionId) {
     const [local] = await db.select().from(subscriptions)
       .where(eq(subscriptions.id, payment.subscriptionId)).limit(1);
-    if (local && local.status !== "cancelled" && local.status !== "failed") {
-      const now = new Date();
-      if (local.status !== "active") {
-        const previousActives = await db.select({
-          id: subscriptions.id,
-          currentPeriodEnd: subscriptions.currentPeriodEnd,
-          provider: subscriptions.provider,
-          providerSubscriptionId: subscriptions.providerSubscriptionId,
-        }).from(subscriptions).where(and(
-          eq(subscriptions.companyId, local.companyId),
-          inArray(subscriptions.status, ["active", "trialing"]),
-          lt(subscriptions.createdAt, local.createdAt),
-        )).orderBy(desc(subscriptions.createdAt));
-        const futurePeriodEnds = previousActives
-          .map(item => item.currentPeriodEnd)
-          .filter((end): end is Date => Boolean(end && end > now))
-          .sort((a, b) => b.getTime() - a.getTime());
-        const periodStart = futurePeriodEnds[0] ?? now;
-        const periodEnd = new Date(periodStart);
-        if (local.billingInterval === "annual") periodEnd.setFullYear(periodEnd.getFullYear() + 1);
-        else periodEnd.setMonth(periodEnd.getMonth() + 1);
-
-        await db.update(subscriptions).set({
-          status: "active", currentPeriodStart: periodStart, currentPeriodEnd: periodEnd,
-          gracePeriodEndsAt: null, updatedAt: now,
-        }).where(eq(subscriptions.id, local.id));
-
-        for (const previous of previousActives) {
-          if (previous.provider === "mercadopago" && previous.providerSubscriptionId) {
-            try { await cancelMercadoPagoSubscription(previous.id); }
-            catch (error) { console.error("[Mercado Pago Pix] Falha ao cancelar cobrança recorrente anterior:", error); }
-          }
-        }
-        await db.update(subscriptions).set({
-          status: "cancelled", cancelledAt: now, updatedAt: now,
-        }).where(and(
-          eq(subscriptions.companyId, local.companyId),
-          inArray(subscriptions.status, ["active", "trialing"]),
-          lt(subscriptions.createdAt, local.createdAt),
-        ));
-      }
-    }
+    if (local) await activateApprovedPix(local, remote.date_approved ? new Date(remote.date_approved) : null);
   }
 
   let pix: Record<string, unknown> = {};
@@ -649,44 +667,8 @@ export async function handleMercadoPagoWebhook(req: any) {
       rawStatus: JSON.stringify(pixData),
       updatedAt: new Date(),
     }).where(eq(payments.id, localPayment.id));
-    if (paymentStatus === "approved" && local.status !== "cancelled" && local.status !== "failed") {
-      const now = new Date();
-      const previousActives = await getDb().select({
-        id: subscriptions.id,
-        currentPeriodEnd: subscriptions.currentPeriodEnd,
-        provider: subscriptions.provider,
-        providerSubscriptionId: subscriptions.providerSubscriptionId,
-      }).from(subscriptions).where(and(
-        eq(subscriptions.companyId, local.companyId),
-        inArray(subscriptions.status, ["active", "trialing"]),
-        lt(subscriptions.createdAt, local.createdAt),
-      )).orderBy(desc(subscriptions.createdAt));
-      const futurePeriodEnds = previousActives
-        .map(item => item.currentPeriodEnd)
-        .filter((end): end is Date => Boolean(end && end > now))
-        .sort((a, b) => b.getTime() - a.getTime());
-      const periodStart = futurePeriodEnds[0] ?? now;
-      // A Pix renewal replaces any previous billing method. Stop active card
-      // preapprovals remotely before switching the local subscription.
-      for (const previous of previousActives) {
-        if (previous.provider === "mercadopago" && previous.providerSubscriptionId) {
-          await cancelMercadoPagoSubscription(previous.id);
-        }
-      }
-      const periodEnd = new Date(periodStart);
-      if (local.billingInterval === "annual") periodEnd.setFullYear(periodEnd.getFullYear() + 1);
-      else periodEnd.setMonth(periodEnd.getMonth() + 1);
-      await getDb().update(subscriptions).set({
-        status: "active", currentPeriodStart: periodStart, currentPeriodEnd: periodEnd,
-        gracePeriodEndsAt: null, updatedAt: now,
-      }).where(eq(subscriptions.id, local.id));
-      await getDb().update(subscriptions).set({
-        status: "cancelled", cancelledAt: now, updatedAt: now,
-      }).where(and(
-        eq(subscriptions.companyId, local.companyId),
-        inArray(subscriptions.status, ["active", "trialing"]),
-        lt(subscriptions.createdAt, local.createdAt),
-      ));
+    if (paymentStatus === "approved") {
+      await activateApprovedPix(local, remote.date_approved ? new Date(remote.date_approved) : null);
     }
     return;
   }
@@ -724,41 +706,26 @@ export async function handleMercadoPagoWebhook(req: any) {
     const [local] = await getDb().select().from(subscriptions)
       .where(eq(subscriptions.providerSubscriptionId, remoteSubscriptionId)).limit(1);
     if (!local) return;
-    const amountCents = Math.round(Number(invoice.transaction_amount || 0) * 100);
-    const rawStatus = String(invoice.payment?.status || invoice.summarized || invoice.status || "pending");
-    const paymentStatus = rawStatus;
+    const paymentId = String(invoice.payment?.id || "");
+    if (!paymentId) return;
+    const payment = await mpRequest<any>(`/v1/payments/${encodeURIComponent(paymentId)}`);
+    const amountCents = Math.round(Number(payment.transaction_amount) * 100);
+    if (String(payment.id) !== paymentId || payment.currency_id !== "BRL" ||
+        !Number.isSafeInteger(amountCents) || amountCents <= 0 ||
+        amountCents !== Math.round(Number(invoice.transaction_amount) * 100)) return;
+    const paymentStatus = String(payment.status || "pending");
+    const paidAt = paymentStatus === "approved" && payment.date_approved
+      ? new Date(payment.date_approved) : null;
+    const validPaidAt = paidAt && Number.isFinite(paidAt.getTime()) ? paidAt : null;
     await getDb().insert(payments).values({
-      subscriptionId: local.id,
-      companyId: local.companyId,
-      provider: "mercadopago",
-      providerPaymentId: String(invoice.payment?.id || invoice.id),
-      amountCents,
-      currency: String(invoice.currency_id || "BRL"),
-      status: paymentStatus,
-      paidAt: paymentStatus === "approved" ? new Date(invoice.date_created || Date.now()) : null,
-      rawStatus,
+      subscriptionId: local.id, companyId: local.companyId, provider: "mercadopago",
+      providerPaymentId: paymentId, amountCents, currency: "BRL", status: paymentStatus,
+      paidAt: validPaidAt, rawStatus: paymentStatus,
     }).onConflictDoUpdate({
       target: [payments.provider, payments.providerPaymentId],
-      set: { amountCents, status: paymentStatus, paidAt: paymentStatus === "approved" ? new Date(invoice.date_created || Date.now()) : null, rawStatus, updatedAt: new Date() },
+      set: { amountCents, status: paymentStatus, paidAt: validPaidAt, rawStatus: paymentStatus, updatedAt: new Date() },
     });
-    if (paymentStatus === "approved" && local.status !== "cancelled") {
-      const periodStart = local.currentPeriodStart || new Date(invoice.date_created || Date.now());
-      const periodEnd = new Date(periodStart);
-      if (local.billingInterval === "annual") periodEnd.setFullYear(periodEnd.getFullYear() + 1);
-      else periodEnd.setMonth(periodEnd.getMonth() + 1);
-      await getDb().update(subscriptions).set({
-        status: "active", currentPeriodStart: periodStart, currentPeriodEnd: periodEnd,
-        gracePeriodEndsAt: null, updatedAt: new Date(),
-      }).where(eq(subscriptions.id, local.id));
-      await getDb().update(subscriptions).set({
-        status: "cancelled",
-        cancelledAt: new Date(),
-        updatedAt: new Date(),
-      }).where(and(
-        eq(subscriptions.companyId, local.companyId),
-        inArray(subscriptions.status, ["active", "trialing"]),
-        lt(subscriptions.createdAt, local.createdAt),
-      ));
-    }
+    if (paymentStatus === "approved") await applyApprovedCardTerm(local, payment.date_approved);
+
   }
 }

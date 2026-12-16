@@ -47,7 +47,12 @@ async function getActivePlan(companyId: string) {
   }).from(subscriptions)
     .innerJoin(plans, eq(subscriptions.planId, plans.id))
     .leftJoin(payments, eq(payments.subscriptionId, subscriptions.id))
-    .where(and(eq(subscriptions.companyId, companyId), eq(subscriptions.status, "active"), eq(plans.active, true), or(eq(payments.status, "approved"), and(eq(plans.monthlyPriceCents, 0), eq(subscriptions.provider, "orbeedital")))))
+    .where(and(eq(subscriptions.companyId, companyId), eq(subscriptions.status, "active"), eq(plans.active, true),
+      or(eq(payments.status, "approved"), and(eq(plans.monthlyPriceCents, 0), eq(subscriptions.provider, "orbeedital"))),
+      // An approved Mercado Pago charge grants access only for its stored term.
+      // Internally managed plans keep their existing policy.
+      sql`(${subscriptions.provider} is distinct from 'mercadopago' or ${subscriptions.currentPeriodEnd} > now())`,
+    ))
     .orderBy(desc(subscriptions.createdAt)).limit(1);
   return row ?? null;
 }

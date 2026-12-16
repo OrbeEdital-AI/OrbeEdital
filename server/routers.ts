@@ -736,18 +736,23 @@ export const appRouter = router({
     }),
     finance: financeProcedure.query(async () => {
       const db = getDb();
+      const expiredTerm = sql<boolean>`${subscriptions.status} = 'active' and ${subscriptions.provider} = 'mercadopago'
+        and ${subscriptions.currentPeriodEnd} <= now()`;
+      const withinTerm = sql<boolean>`${subscriptions.provider} is distinct from 'mercadopago'
+        or ${subscriptions.currentPeriodEnd} > now()`;
       const [activeSubscriptions, canceledSubscriptions, overdueSubscriptions, activePlans, paymentGroups, paymentGroupsWithDetails] = await Promise.all([
-        db.select({ n: count() }).from(subscriptions).where(eq(subscriptions.status, "active")),
+        db.select({ n: count() }).from(subscriptions).where(and(eq(subscriptions.status, "active"), withinTerm)),
         db.select({ n: count() }).from(subscriptions).where(inArray(subscriptions.status, ["cancelled", "canceled"])),
-        db.select({ n: count() }).from(subscriptions).where(inArray(subscriptions.status, ["past_due", "expired", "inadimplente"])),
+        db.select({ n: count() }).from(subscriptions).where(or(inArray(subscriptions.status, ["past_due", "expired", "inadimplente"]), expiredTerm)),
         db.select({ billingInterval: subscriptions.billingInterval, monthlyPriceCents: plans.monthlyPriceCents, annualPriceCents: plans.annualPriceCents })
-          .from(subscriptions).innerJoin(plans, eq(subscriptions.planId, plans.id)).where(eq(subscriptions.status, "active")),
+          .from(subscriptions).innerJoin(plans, eq(subscriptions.planId, plans.id)).where(and(eq(subscriptions.status, "active"), withinTerm)),
         db.select({ status: payments.status, amountCents: sum(payments.amountCents) }).from(payments).groupBy(payments.status),
         db.select({
           id: payments.id, providerPaymentId: payments.providerPaymentId, status: payments.status,
           amountCents: payments.amountCents, currency: payments.currency, paidAt: payments.paidAt,
           createdAt: payments.createdAt, rawStatus: payments.rawStatus,
-          subscriptionId: subscriptions.id, subscriptionStatus: subscriptions.status,
+          subscriptionId: subscriptions.id,
+          subscriptionStatus: sql<string | null>`case when ${expiredTerm} then 'expired' else ${subscriptions.status} end`,
           billingInterval: subscriptions.billingInterval, contractedAt: subscriptions.createdAt,
           periodStart: subscriptions.currentPeriodStart, renewalAt: subscriptions.currentPeriodEnd,
           planName: plans.name, companyName: companies.legalName, companyId: payments.companyId,
