@@ -277,11 +277,11 @@ export default function Portal() {
         <section className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
           <Wallet className="mx-auto h-11 w-11 text-cyan-700" />
           <h1 className="mt-5 text-2xl font-bold text-[#102B4E]">{returnedFromCheckout ? "Estamos confirmando seu pagamento" : "Ative sua assinatura para acessar o portal"}</h1>
-          <p className="mt-3 text-sm leading-6 text-slate-600">{returnedFromCheckout ? "O Mercado Pago retornou ao OrbeEdital. A liberação acontece automaticamente assim que recebermos a confirmação do pagamento. Esta página verifica o status periodicamente." : "Não encontramos uma assinatura vigente. Se o seu plano venceu, renove ou escolha um plano para voltar ao portal."}</p>
+          <p className="mt-3 text-sm leading-6 text-slate-600">{returnedFromCheckout ? "O Mercado Pago retornou ao OrbeEdital. A liberação acontece automaticamente assim que recebermos a confirmação do pagamento. Esta página verifica o status periodicamente." : "Não encontramos uma assinatura vigente. Seu acesso às funcionalidades pagas está pausado, mas sua conta continua ativa. Escolha o Essencial ou o Profissional para contratar um novo período e voltar ao portal."}</p>
           {returnedFromCheckout && <p className="mt-4 text-xs text-slate-500">Não é necessário realizar outro pagamento enquanto a confirmação estiver sendo processada.</p>}
           <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
             <button disabled={verifyPayment.isPending} onClick={() => verifyPayment.mutate()} className="rounded-lg border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 disabled:cursor-wait disabled:opacity-60">{verifyPayment.isPending ? "Consultando Mercado Pago…" : "Verificar pagamento"}</button>
-            <button disabled={resumePlan.isLoading} onClick={() => navigate(resumePlan.data ? `/plans?resume=${encodeURIComponent(resumePlan.data)}` : "/plans")} className="rounded-lg bg-[#0c3153] px-5 py-3 text-sm font-semibold text-white disabled:opacity-60">Ver planos</button>
+            <button disabled={resumePlan.isLoading} onClick={() => navigate("/plans")} className="rounded-lg bg-[#0c3153] px-5 py-3 text-sm font-semibold text-white disabled:opacity-60">Escolher plano</button>
           </div>
           <button onClick={() => logout.mutate()} className="mt-5 text-sm text-slate-500 underline">Sair da conta</button>
         </section>
